@@ -11,6 +11,7 @@
       - 먼 쪽 나눔 선이 라이다 칸과 5 mm 다르면 카메라 (cam+lidar), 20 mm 다르면 라이다 (lidar(cam mismatch))
       - 차선 쪽 선이 6 mm 떨어진 긴 조각 + 로봇 쪽 짧은 조각으로 나뉘어도 한 선으로 묶어 빈 칸을 찾음
       - diag 이유: ok / no lane line / no raw cands / outside lane / car overlap
+      - 차선 쪽 선과 연석 선 끝을 잇는 기울어진 가짜 선 (시뮬 로그, 약 -23 deg) 이 있어도 차선 쪽 선을 고름
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_maneuver/test/test_slot_fusion.py
 """
 
@@ -104,9 +105,20 @@ def test_diag_reasons():
     d = {}
     assert run([LANE, CURB, div(0.485), div(0.715)], diag=d) and d["reason"] == "ok"
     assert run([div(0.485), div(0.715)], diag=d) == [] and d == {"reason": "no lane line", "along": 0, "longest": 0.0}
-    assert run([LANE], [], diag=d) == [] and d == {"reason": "no raw cands", "divs": 0, "cars": 0}
+    assert run([LANE], [], diag=d) == [] and d["reason"] == "no raw cands" and (d["divs"], d["cars"]) == (0, 0)
+    assert abs(d["lane_len"] - 0.69) < 1e-3 and abs(d["lane_deg"]) < 0.1 and d["car_t"] == []
+    ends = [to_map((0.255, -0.14)), to_map((0.945, -0.14))]                         # 차선 쪽 선 끝점 (지도)
+    assert all(abs(p[i] - q[i] * 1000) <= 1 for p, q in zip(d["lane_p"], ends) for i in (0, 1))
     short_lane = seg((0.255, -0.14), (0.450, -0.14))                                # 보인 구간이 칸 앞에서 끝남
     assert run([short_lane, div(0.715)], [], diag=d) == []
-    assert d == {"reason": "outside lane", "raw": 2, "in_lane": 0}
+    assert (d["reason"], d["raw"], d["in_lane"]) == ("outside lane", 2, 0)
     assert run([LANE, CURB, div(0.485), div(0.715)], CARS + [EMPTY], diag=d) == []  # 칸마다 차
-    assert d["reason"] == "car overlap" and d["in_lane"] > 0
+    assert d["reason"] == "car overlap" and d["in_lane"] > 0 and d["car_t"] == [60, 60, 60]  # 띠 가운데 (폭 120 mm)
+
+
+def test_slanted_fake_line_is_not_lane():
+    fake = seg((0.446, -0.157), (0.700, -0.265))                                    # 늘리면 로봇 쪽으로 가까워짐
+    for x in (0.2, 0.3, 0.4):
+        d = {}
+        f = run([fake, LANE, CURB, div(0.485), div(0.715)], x=x, diag=d)
+        assert f and err(f[0])[0] < 0.001 and abs(d.get("lane_deg", 0.0)) < 0.1
