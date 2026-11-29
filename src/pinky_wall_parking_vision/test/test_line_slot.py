@@ -18,8 +18,8 @@ import math                                                                     
 import numpy as np                                                                  # 배열
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_vision.line_extract import detect                           # 시험 대상
 from pinky_wall_parking_vision.line_slot import Camera                              # 카메라 모델
-from pinky_wall_parking_vision.line_slot import detect                              # 시험 대상
 
 CAM   = Camera()                                                                    # 시뮬 기본 카메라
 SS    = 3                                                                           # 초표본 배수
@@ -30,8 +30,8 @@ WHEEL = (0.34, 0.40, -0.145, 0.056)                                             
 CAR   = (0.370, -0.200, 0.0, 0.059, 0.055)                                          # 그 차 상자 (world, 차체 중심)
 
 
-def render(pose, width=0.005, wheel=False):
-    """Return a synthetic RGB image of the slot lines (and a blue wheel, yaw 0 poses) seen from robot pose."""
+def render(pose, width=0.005, wheel=False, line=BLUE, floor=WHITE):
+    """Return a synthetic RGB image of the slot lines (and a wheel, yaw 0 poses) seen from robot pose."""
     v, u = np.mgrid[0:480 * SS, 0:640 * SS]
     uu, vv = (u.ravel() + 0.5) / SS - 0.5, (v.ravel() + 0.5) / SS - 0.5
     g, ok = CAM.ground(uu, vv)                                                      # 부분 픽셀 -> 바닥
@@ -50,7 +50,7 @@ def render(pose, width=0.005, wheel=False):
         x, z = pose[0] + CAM.pos[0] + t * rb[0], CAM.pos[2] + t * rb[2]
         tg = np.where(rb[2] < -1e-9, -CAM.pos[2] / np.where(rb[2] < -1e-9, rb[2], -1.0), np.inf)
         hit |= (t > 0) & (t < tg) & (x >= WHEEL[0]) & (x <= WHEEL[1]) & (z >= 0) & (z <= WHEEL[3])
-    rgb = np.where(hit[:, None], BLUE, WHITE).reshape(480, SS, 640, SS, 3).mean(axis=(1, 3))
+    rgb = np.where(hit[:, None], line, floor).reshape(480, SS, 640, SS, 3).mean(axis=(1, 3))
     return rgb.astype(np.uint8)
 
 
