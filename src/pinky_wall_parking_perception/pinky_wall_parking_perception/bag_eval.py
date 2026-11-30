@@ -36,7 +36,7 @@ from rosidl_runtime_py.utilities import get_message                             
 
 # ==================== 이 패키지 ============================
 from pinky_wall_parking_perception.line_extraction import (                         # 직선 추출
-    LineParams, REAL_NEAR, extract_lines, scan_to_points)
+    extract_lines, LineParams, REAL_NEAR, scan_to_points)
 from pinky_wall_parking_perception.slot_geometry import find_slot_any               # 칸 모양 맞추기
 
 ROBOT_REAR = -0.076                                                                 # base_link 기준 로봇 뒤 끝 x (m)
