@@ -44,7 +44,7 @@ class ExtractParams:
     contrast_min: int = 40                                                          # 선 대비 최소 (회색조, 0~255)
     ref_x: tuple = (0.10, 0.25)                                                     # 극성 기준 영역: 앞 (m)
     ref_y: float = 0.05                                                             # 극성 기준 영역: 좌우 (m)
-    half: float = 0.5                                                               # 문턱 = 가장 뚜렷한 선 대비의 이 비율
+    half: float = 0.35                                                              # 문턱 = 가장 뚜렷한 선 대비의 이 비율
     peak_pct: float = 99.5                                                          # 가장 뚜렷한 선 대비 (보인 칸 백분위)
 
 
