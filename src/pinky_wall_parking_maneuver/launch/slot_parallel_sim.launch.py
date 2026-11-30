@@ -19,7 +19,9 @@
       tol_x (정렬 허용 길이 방향 m, 비우면 SlotParams 기본),
       eval (true = slot_parallel_eval: MuJoCo 정답 위치로 최종 자세·칸 선 침범·이웃 거리·odom 오차 요약),
       search (true = slot_search_node 로 칸 찾기, 시작은 /slot_search/start),
-      line_margin (keep_lines 칸 선 여유 m, 비우면 SlotParams 기본 0)
+      line_margin (keep_lines 칸 선 여유 m, 비우면 SlotParams 기본 0),
+      compressed (true = 영상을 JPEG 압축 영상 camera/image_raw/compressed 로 다시 발행 (image_transport republish,
+        실물과 같은 토픽) 하고 탐색 노드가 그것을 받음, search 일 때만)
 실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py entry_gear:=-1
       ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py scene:=scene_line_parallel_230.yaml \
           slot_length:=0.230 style:=video
@@ -57,7 +59,7 @@ LIDARS    = {"ideal": ("/scan", 0.0, False),                                    
 NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("style", "multi"),
              ("entry_gear", "-1"), ("slot_x", "0.600"), ("slot_y", "-0.200"),
              ("start_y", ""), ("start_yaw", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
-             ("search", "false"), ("line_margin", "")]                              # 노드 / 장면 인자
+             ("search", "false"), ("line_margin", ""), ("compressed", "false")]     # 노드 / 장면 인자
 
 
 def setup(context):
@@ -95,11 +97,17 @@ def setup(context):
                  **({"line_margin": float(arg["line_margin"])} if arg["line_margin"] else {})}  # 비우면 SlotParams 기본
     ev = [Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_eval", name="slot_parallel_eval",
                output="screen", parameters=[params])] if arg["eval"].lower() == "true" else []
+    jpeg = search and arg["compressed"].lower() == "true"                           # 압축 영상으로 탐색
     ev += [Node(package="pinky_wall_parking_maneuver", executable="slot_search_node", name="slot_search",
                 output="screen", remappings=[("scan", scan)],
                 parameters=[{"use_sim_time": True, "slot_side": 1, "laser_yaw_offset_deg": yaw_off,
-                             "near_correction": near, "image_topic": "camera/image_raw",
+                             "near_correction": near, "compressed": jpeg,
+                             "image_topic": "camera/image_raw/compressed" if jpeg else "camera/image_raw",
                              "slot_length": float(arg["slot_length"])}])] if search else []
+    ev += [Node(package="image_transport", executable="republish", name="camera_compress",
+                parameters=[{"in_transport": "raw", "out_transport": "compressed", "use_sim_time": True}],
+                remappings=[("in", "camera/image_raw"),
+                            ("out/compressed", "camera/image_raw/compressed")])] if jpeg else []
     return [*ev, IncludeLaunchDescription(PythonLaunchDescriptionSource(
                 os.path.join(sim_share, "launch", "scene_sim.launch.py")), launch_arguments=sim_args.items()),
             Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_node", name="slot_parallel",
