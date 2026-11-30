@@ -8,7 +8,7 @@
       - 세워 둔 핑키: 핑키 URDF (펼친 xacro) 의 링크별 visual / collision 을 고정 관절 (각도 0) 위치에 놓은 정지 model.
         mesh 는 package:// 경로 그대로 (월드 로더가 visual mesh 변환, collision mesh 는 라이다·충돌에 씀).
       - 로봇은 원점에 고정 (핑키 설정) 이므로 장면 전체를 start 의 역자세로 옮김.
-장면 YAML: board {x: [x0, x1], y: [y0, y1]}, boxes [{name, center [x, y, z], size [x, y, z], color}],
+장면 YAML: board {x: [x0, x1], y: [y0, y1], color (기본 white)}, boxes [{name, center [x, y, z], size [x, y, z], color}],
            lines [{p0 [x, y], p1 [x, y], width, color}], parked [{x, y, yaw_deg}], start {x, y, yaw_deg}
            (m, deg, 장면 좌표)
 실행: 라이브러리 (scene_sim.launch.py, 단위 시험에서 호출)
@@ -143,7 +143,7 @@ def build_scene_sdf(scene, urdf_xml=None):
     if "board" in scene:
         (x0, x1), (y0, y1) = scene["board"]["x"], scene["board"]["y"]
         add_box(model, "board", ((x0 + x1) / 2, (y0 + y1) / 2, 0.0001), (x1 - x0, y1 - y0, 0.0002),
-                "white", collision=False)                                           # 바닥 색만
+                scene["board"].get("color", "white"), collision=False)              # 바닥 색만
     for i, box in enumerate(scene.get("boxes", [])):
         add_box(model, box.get("name", f"box_{i}"), tuple(box["center"]), tuple(box["size"]),
                 box.get("color", "room"))

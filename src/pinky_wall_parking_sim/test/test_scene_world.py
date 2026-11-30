@@ -1,6 +1,6 @@
 """src/pinky_wall_parking_sim/test/test_scene_world.py - scene_world 단위 시험
 
-역할: 장면 YAML -> SDF 변환 (상자 수, 바닥 라인, 세워 둔 핑키 링크·변환, 출발 자세 이동) 을 확인한다.
+역할: 장면 YAML -> SDF 변환 (상자 수, 바닥 라인, 세워 둔 핑키 링크·변환, 출발 자세 이동, 판·선 색) 을 확인한다.
 방법: 핑키 URDF 와 같은 구조 (base_footprint -> base_link 고정, 바퀴 회전 관절, 위쪽 라이다) 의 작은 URDF 를 씀 (xacro·ROS 불필요).
 실행: cd ~/pinky_wall_parking/src/pinky_wall_parking_sim && python3 -m pytest -q test/test_scene_world.py
 """
@@ -16,6 +16,7 @@ import pytest                                                                   
 from pinky_wall_parking_sim.scene_world import build_scene_sdf                      # 장면 -> SDF
 from pinky_wall_parking_sim.scene_world import pinky_links                          # URDF 링크 변환
 from pinky_wall_parking_sim.scene_world import scene_poses                          # 출발 기준 이동
+from pinky_wall_parking_sim.slot_world import COLORS                                # 색 이름 -> RGBA
 
 
 URDF = """<robot name="mini">
@@ -78,3 +79,13 @@ def test_lines_are_visual_only():
 def test_no_parked_needs_no_urdf():
     sdf = ET.fromstring(build_scene_sdf({"boxes": []}))
     assert [m.get("name") for m in sdf.find("world").findall("model")] == ["scene"]
+
+
+def test_board_and_line_colors():
+    scene = {"board": {"x": [0, 1], "y": [0, 1], "color": "black"},
+             "lines": [{"p0": [0.0, 0.0], "p1": [0.3, 0.0], "color": "white"}]}
+    model = ET.fromstring(build_scene_sdf(scene)).find("world").find("model")
+    color = {link.get("name"): link.findtext("visual/material/diffuse") for link in model.findall("link")}
+    assert color["board"] == COLORS["black"] and color["line_0"] == COLORS["white"]
+    plain = ET.fromstring(build_scene_sdf({"board": {"x": [0, 1], "y": [0, 1]}})).find("world").find("model")
+    assert plain.find("link").findtext("visual/material/diffuse") == COLORS["white"]  # 기본 흰 판

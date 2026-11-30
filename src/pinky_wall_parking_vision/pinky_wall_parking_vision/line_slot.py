@@ -11,7 +11,8 @@
          far 0.70 m: 그보다 멀면 픽셀 1 개가 약 1 cm 깊이라 선이 뭉개짐. 나눔 선 (시선과 수직) 은 가까울 때만 보임
       4. 가장 긴 선 방향과 나란한 선 = 차선 쪽 / 연석 선 후보, 수직 선 = 나눔 선 후보
          나란한 두 선 간격 ~ width, 이웃한 나눔 선 간격 ~ length 인 사각형 = 칸 (본 변 표시)
-실행: 라이브러리 (runs/line_slot_eval.py, test_line_slot 에서 호출)
+      선 픽셀 뽑기 (대비 / 색) 와 한 장 검출 (detect) 은 line_extract.
+실행: 라이브러리 (line_extract, line_map, test_line_slot 에서 호출)
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
@@ -116,14 +117,14 @@ def occluder_mask(boxes, cam, lp):
     return occ
 
 
-def top_view(mask, cam, lp):
-    """Return the mask warped onto the ground grid (rows = y from -side, cols = x from 0, res m/cell)."""
+def top_view(mask, cam, lp, flags=cv2.INTER_NEAREST, border=cv2.BORDER_CONSTANT):
+    """Return the image warped onto the ground grid (rows = y from -side, cols = x from 0, res m/cell)."""
     nx, ny = int(lp.far / lp.res) + 1, int(2 * lp.side / lp.res) + 1                # 격자 크기
     corners = np.array([[lp.near, -lp.side], [lp.near, lp.side], [lp.far, lp.side], [lp.far, -lp.side]])
     px, _ = cam.pixel(corners)                                                      # 바닥 네 점 -> 픽셀
     cells = np.column_stack([corners[:, 0], corners[:, 1] + lp.side]) / lp.res      # 바닥 네 점 -> 격자
     h = cv2.getPerspectiveTransform(px.astype(np.float32), cells.astype(np.float32))
-    return cv2.warpPerspective(mask, h, (nx, ny), flags=cv2.INTER_NEAREST)          # 바닥 평면 역투영 (IPM)
+    return cv2.warpPerspective(mask, h, (nx, ny), flags=flags, borderMode=border)   # 바닥 평면 역투영 (IPM)
 
 
 def fit_lines(top, lp):
@@ -185,14 +186,3 @@ def find_slots(lines, lp):
             yaw = th0 if math.cos(th0) >= 0 else th0 - math.pi                      # 로봇 앞 방향 쪽
             out.append(SlotRect(float(c[0]), float(c[1]), yaw, s1 - s0, width, edges + "D"))
     return out
-
-
-def detect(rgb, cam=None, lp=None, boxes=None):
-    """Return (SlotRect list, merged lines, top-view mask) for one RGB image (boxes = neighbor cars, base)."""
-    cam, lp = cam or Camera(), lp or LineParams()
-    mask = line_mask(rgb, lp)
-    if boxes:
-        mask[occluder_mask(boxes, cam, lp) > 0] = 0                                 # 이웃 차가 덮는 픽셀 빼기
-    top = top_view(mask, cam, lp)
-    lines = fit_lines(top, lp)
-    return find_slots(lines, lp), lines, top

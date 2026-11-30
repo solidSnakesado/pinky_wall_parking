@@ -3,7 +3,7 @@
 역할: 차선을 따라 가며 찍은 영상들을 지도 좌표 (= 첫 장의 odom) 격자에 쌓아, 한 장으로는 안 보이는 변 (앞 나눔 선,
       연석 선 조각) 을 이어 칸을 찾는다. ROS 미사용.
 방법: (주차 칸 지도에 흔한 증거 격자 + 지도 맞춤 자세 보정)
-      1. 사진마다 line_slot 과 같은 선 마스크 (파란 선 - 이웃 차 상자) 와 보인 영역 (시야, near~far, 차에 안 가려진 바닥)
+      1. 사진마다 line_extract 선 마스크 (대비 기준, 이웃 차 상자 뺌) 와 보인 영역 (시야, near~far, 차에 안 가려진 바닥)
          을 위에서 본 격자로 만든다
       2. 자세 보정 (correct, 기본 끔): 사진의 차선 쪽 선 (Hough 로 고른 뒤 띠 안 점 최소제곱) 을 지도 기준 선
          (처음 ref_frames 장 평균) 과 비교해 방향·옆 위치 차이의 gain 배만큼 보정 (corr: odom -> 지도) 을 갱신.
@@ -25,10 +25,11 @@ import cv2                                                                      
 import numpy as np                                                                  # 배열
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_vision.line_extract import ExtractParams                    # 선 뽑기 파라미터
+from pinky_wall_parking_vision.line_extract import line_top                         # 선 칸 마스크
 from pinky_wall_parking_vision.line_slot import Camera                              # 카메라 모델
 from pinky_wall_parking_vision.line_slot import find_slots                          # 칸 조건
 from pinky_wall_parking_vision.line_slot import fit_lines                           # 직선 검출
-from pinky_wall_parking_vision.line_slot import line_mask                           # 파란 픽셀
 from pinky_wall_parking_vision.line_slot import LineParams                          # 검출 파라미터
 from pinky_wall_parking_vision.line_slot import occluder_mask                       # 이웃 차 영역
 from pinky_wall_parking_vision.line_slot import top_view                            # 바닥 역투영
@@ -70,8 +71,9 @@ def align(line, ref):
 class LineMap:
     """Evidence grid of slot lines in the map frame, built from images and odometry poses."""
 
-    def __init__(self, cam=None, lp=None, mp=None):
+    def __init__(self, cam=None, lp=None, mp=None, xp=None):
         self.cam, self.lp, self.mp = cam or Camera(), lp or LineParams(), mp or MapParams()
+        self.xp = xp or ExtractParams()                                             # 선 뽑기 (대비 / 색)
         x0, x1, y0, y1 = self.mp.bounds
         self.size = (int(round((x1 - x0) / self.lp.res)) + 1, int(round((y1 - y0) / self.lp.res)) + 1)
         self.hit = np.zeros(self.size[::-1], np.uint16)                             # 선으로 보인 횟수
@@ -118,9 +120,7 @@ class LineMap:
         """Add one image taken at odom pose (x, y, yaw); return the corrected map pose."""
         lp, cam = self.lp, self.cam
         occ = occluder_mask(boxes or [], cam, lp)
-        mask = line_mask(rgb, lp)
-        mask[occ > 0] = 0
-        top, vis = top_view(mask, cam, lp), top_view(255 - occ, cam, lp)            # 선, 보인 영역
+        top, vis = line_top(rgb, occ, cam, lp, self.xp), top_view(255 - occ, cam, lp)  # 선, 보인 영역
         lines = fit_lines(top, lp)
         obs = self.lane(top, lines, compose(self.corr, odom))
         if obs is not None and self.ref is None:
