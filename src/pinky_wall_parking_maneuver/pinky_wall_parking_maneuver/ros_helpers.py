@@ -15,6 +15,7 @@ from geometry_msgs.msg import Twist                                             
 from nav_msgs.msg import Path                                                       # 경로
 import numpy as np                                                                  # 점 배열
 import rclpy                                                                        # spin
+from rclpy.executors import ExternalShutdownException                               # launch 종료 (SIGINT 처리 후)
 
 
 def compose(a, b):
@@ -46,12 +47,13 @@ def spin(node, period=0.1):
     becomes ready and KeyboardInterrupt (SignalHandlerOptions.NO) is never raised.
     A process started with & from a non-interactive shell inherits SIGINT ignored, and Python then installs
     no KeyboardInterrupt handler, so it is installed here explicitly.
+    Shutdown from outside (rclpy's own signal handler, launch stop) raises ExternalShutdownException: also normal.
     """
     signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         while rclpy.ok():
             rclpy.spin_once(node, timeout_sec=period)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
 
 

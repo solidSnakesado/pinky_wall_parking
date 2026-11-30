@@ -32,6 +32,7 @@ from tf2_ros import TransformListener                                           
 from pinky_wall_parking_maneuver.obstacles import obb_overlap                       # 겹침 검사
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 차체 치수
 from pinky_wall_parking_maneuver.obstacles import robot_obb                         # 차체 상자
+from pinky_wall_parking_maneuver.ros_helpers import spin                            # Ctrl+C, launch 종료 처리 spin
 from pinky_wall_parking_maneuver.slot_parallel import line_intrusion                # 칸 선 침범 깊이
 from pinky_wall_parking_maneuver.slot_parallel import side_overshoot                # 폭 방향 선 넘침
 from pinky_wall_parking_maneuver.slot_parallel import Slot                          # 칸
@@ -185,9 +186,7 @@ def main(args=None):
     rclpy.init(args=args)
     node = SlotParallelEval()
     try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
+        spin(node)
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
