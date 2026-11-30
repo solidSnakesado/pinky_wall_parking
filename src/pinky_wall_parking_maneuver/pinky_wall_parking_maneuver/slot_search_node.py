@@ -11,7 +11,7 @@
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정 (밀려가는 창, 장마다 흔들림을 평균으로 줄임)
       STOP: 정지, settle 초 뒤 그 confirm_k 개의 중심·방향 평균을 goal 로 한 번 발행 -> DONE. max_dist 를 가도 못 찾으면 FAIL (정지)
       칸 side 는 주차 노드 slot_side 와 같아야 함 (다르면 경고). 시뮬 = image_topic camera/image_raw, compressed false
-      slot_length = 표준 칸 길이 (사전 지식, 주차 노드 length 와 같게)
+      slot_length = 표준 칸 길이 (주차 노드 length 와 같게). min_scans = 영상을 쓰기 전 처리할 스캔 수 (이웃 차를 지우려면 필요)
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node --ros-args -p use_sim_time:=true
       ros2 service call /slot_search/start std_srvs/srv/Trigger
 """
@@ -68,12 +68,12 @@ class SlotSearchNode(Node):
         self.p = p = {n: self.declare_parameter(n, v).value for n, v in (
             ("image_topic", "camera/image_raw"), ("compressed", False), ("image_period", 0.2),
             ("cruise_v", 0.03), ("k_yaw", 1.5), ("max_dist", 0.6), ("need", "cam+lidar"),
-            ("confirm_k", 6), ("confirm_tol", 0.005), ("slot_side", 1), ("settle", 0.5),
+            ("confirm_k", 6), ("confirm_tol", 0.005), ("slot_side", 1), ("settle", 0.5), ("min_scans", 3),
             ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("slot_length", 0.230))}
         self.op, self.fp, self.bridge = ObsParams(), FusionParams(length=p["slot_length"]), CvBridge()
         self.phase, self.odom, self.lidar, self.start = "IDLE", None, None, None    # 상태, odom, 라이다 tf, 출발
         self.map, self.track, self.hits, self.img_t = None, None, [], -1e9          # 지도, 원통, 연속 후보, 영상 시각
-        self.dbg_t = -1e9                                                           # 진단 로그 시각
+        self.dbg_t, self.scans = -1e9, 0                                            # 진단 로그 시각, 처리한 스캔 수
         self.buf = Buffer()
         self.tfl = TransformListener(self.buf, self)
         self.cmd_pub   = self.create_publisher(Twist, "cmd_vel", 10)
@@ -99,14 +99,13 @@ class SlotSearchNode(Node):
         self.get_logger().info(f"slot search {phase}")
 
     def on_odom(self, msg):
-        q = msg.pose.pose
-        self.odom = (q.position.x, q.position.y, yaw_of(q.orientation))
+        self.odom = (msg.pose.pose.position.x, msg.pose.pose.position.y, yaw_of(msg.pose.pose.orientation))
 
     def on_start(self, request, response):
         if self.odom is None or self.phase == "CRUISE":
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
-        self.start, self.map, self.track, self.hits = self.odom, LineMap(), PuckTrack(self.op), []
+        self.start, self.map, self.track, self.hits, self.scans = self.odom, LineMap(), PuckTrack(self.op), [], 0
         self.set_phase("CRUISE")
         response.success, response.message = True, "started"
         return response
@@ -123,9 +122,11 @@ class SlotSearchNode(Node):
         sensor = compose(self.odom, self.lidar)
         pts = scan_points(msg, sensor, REAL_NEAR if self.p["near_correction"] else None)
         self.track.update(split_scan(pts, sensor[:2], self.op)[0])
+        self.scans += 1
 
     def on_image(self, msg):
-        if self.phase != "CRUISE" or self.odom is None or self.now() - self.img_t < self.p["image_period"]:
+        if (self.phase != "CRUISE" or self.odom is None or self.scans < self.p["min_scans"]
+                or self.now() - self.img_t < self.p["image_period"]):
             return
         self.img_t, odom = self.now(), self.odom
         try:
@@ -133,8 +134,7 @@ class SlotSearchNode(Node):
                    else self.bridge.imgmsg_to_cv2(msg, "rgb8"))
         except CvBridgeError as exc:                                                # 한 장 오류로 멈추지 않게
             return self.get_logger().warn(f"image: {exc}")
-        hl, hw, _ = body_half(self.op)
-        cars = self.track.pucks()                                                   # 이웃 차 중심 (odom)
+        (hl, hw, _), cars = body_half(self.op), self.track.pucks()                  # 차체 반치수, 이웃 차 중심 (odom)
         boxes = [(*local(odom, c), 0.0, hl, hw) for c in cars]                      # 로봇 기준 상자 (방향 = 진행 방향)
         self.map.add(rgb, odom, boxes)
         lines, diag = self.map.lines(), {}
