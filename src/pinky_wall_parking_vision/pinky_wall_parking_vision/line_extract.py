@@ -11,7 +11,9 @@
            그보다 넓은 덩어리 (검은 핑키 차체, 큰 그림자, 판 바깥) 는 선이 아님
         3. 문턱 = max(contrast_min, half x 가장 뚜렷한 선 대비 (보인 칸 peak_pct 백분위)) 이상 = 선:
            대비가 큰 선 (흰 / 검정) 도 선 가장자리의 섞인 픽셀까지 넓어지지 않음 (반값 폭).
-           polarity auto = 바닥 중간 밝기로 정함 (밝은 바닥 = 어두운 선, 어두운 바닥 = 밝은 선), dark / bright / both 고정 가능
+           polarity auto = 바닥 밝기로 정함 (밝은 바닥 = 어두운 선, 어두운 바닥 = 밝은 선), dark / bright / both 고정 가능.
+           바닥 밝기 = 로봇 바로 앞 주행 경로 (앞 ref_x, 좌우 ref_y) 의 중간 밝기 (비어 있으면 보인 칸 전체):
+           시야 전체 중간값은 판 밖 방 바닥이 절반을 넘으면 뒤집힘 (검은 판 시뮬, 칸 쪽으로 돌 때)
       mode color: 채도 높은 파란 픽셀 (line_slot.line_mask, 이전 방식, 비교용)
       이웃 차 (boxes, 라이다 OBB) 가 덮는 픽셀은 두 방식 모두 뺀다 (line_slot.occluder_mask)
 실행: 라이브러리 (line_map.LineMap.add, test_line_extract / test_line_slot 에서 호출)
@@ -40,6 +42,8 @@ class ExtractParams:
     polarity: str = "auto"                                                          # auto / dark / bright / both
     line_max: float = 0.030                                                         # 선 최대 폭 = 필터 폭 (m)
     contrast_min: int = 40                                                          # 선 대비 최소 (회색조, 0~255)
+    ref_x: tuple = (0.10, 0.25)                                                     # 극성 기준 영역: 앞 (m)
+    ref_y: float = 0.05                                                             # 극성 기준 영역: 좌우 (m)
     half: float = 0.5                                                               # 문턱 = 가장 뚜렷한 선 대비의 이 비율
     peak_pct: float = 99.5                                                          # 가장 뚜렷한 선 대비 (보인 칸 백분위)
 
@@ -61,7 +65,10 @@ def line_top(rgb, occ, cam, lp, xp):
     seen = top_view(np.full(occ.shape, 255, np.uint8), cam, lp) > 0                 # 화면 안 바닥 칸
     cars = top_view(occ, cam, lp) > 0                                               # 이웃 차 칸
     hidden = cars | ~seen
-    floor = np.median(gray[~hidden]) if (~hidden).any() else 0                      # 바닥 밝기
+    r0, r1 = int((lp.side - xp.ref_y) / lp.res), int((lp.side + xp.ref_y) / lp.res) + 1
+    c0, c1 = int(xp.ref_x[0] / lp.res), int(xp.ref_x[1] / lp.res) + 1
+    ref = gray[r0:r1, c0:c1][~hidden[r0:r1, c0:c1]]                                 # 로봇 바로 앞 주행 경로
+    floor = np.median(ref) if ref.size else (np.median(gray[~hidden]) if (~hidden).any() else 0)  # 바닥 밝기
     gray[hidden] = floor                                                            # 화면 밖, 이웃 차 = 바닥
     k = int(xp.line_max / lp.res) | 1                                               # 필터 폭 (칸, 홀수)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
