@@ -49,6 +49,7 @@ from pinky_wall_parking_maneuver.obstacles import PuckTrack                     
 from pinky_wall_parking_maneuver.obstacles import split_scan                        # 원통 찾기
 from pinky_wall_parking_maneuver.ros_helpers import compose                         # 자세 곱
 from pinky_wall_parking_maneuver.ros_helpers import scan_points                     # 스캔 -> 점
+from pinky_wall_parking_maneuver.ros_helpers import spin                            # Ctrl+C, launch 종료 처리 spin
 from pinky_wall_parking_maneuver.ros_helpers import twist                           # 속도 메시지
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 칸 융합
 from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
@@ -192,9 +193,7 @@ def main(args=None):
     rclpy.init(args=args)
     node = SlotSearchNode()
     try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
+        spin(node)
     finally:
         node.destroy_node()
         rclpy.try_shutdown()

@@ -15,6 +15,7 @@ from dataclasses import fields                                                  
 # --- ROS 2, 외부 라이브러리 -------------------------------------------------------
 import numpy as np                                                                  # 난수
 import rclpy                                                                        # ROS 2 파이썬
+from rclpy.executors import ExternalShutdownException                               # launch 종료 (SIGINT 처리 후)
 from rclpy.node import Node                                                         # 노드 기본 클래스
 from rclpy.qos import qos_profile_sensor_data                                       # 센서 QoS
 from sensor_msgs.msg import LaserScan                                               # 라이다
@@ -69,7 +70,7 @@ def main():
     node = ScanRealismNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
