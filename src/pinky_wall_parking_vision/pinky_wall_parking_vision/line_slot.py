@@ -1,12 +1,12 @@
 """src/pinky_wall_parking_vision/pinky_wall_parking_vision/line_slot.py - 바닥 칸 선 -> 평행 주차 칸 (앞 카메라 한 장)
 
-역할: 앞 카메라 영상 한 장에서 바닥의 파란 칸 선을 찾아 로봇 기준 (base_footprint, m) 칸 사각형 후보를 낸다. ROS 미사용.
-방법: (주차선·차선 검출의 표준 구성: 색 분리 -> 바닥 역투영 (IPM) -> 직선 검출 -> 기하 조건)
-      1. HSV 로 채도 높은 파란 픽셀만 남김 (흰 판, 회색 바닥, 검은 차체 제외)
+역할: 앞 카메라 영상 한 장에서 바닥과 대비되는 칸 선을 찾아 로봇 기준 (base_footprint, m) 칸 사각형 후보를 낸다. ROS 미사용.
+방법: (주차선·차선 검출의 표준 구성: 선 픽셀 뽑기 -> 바닥 역투영 (IPM) -> 직선 검출 -> 기하 조건)
+      1. 선 픽셀 뽑기 (line_extract: 기본 = 밝기 대비, 바닥·선 색 무관 / color = 채도 높은 파란 픽셀, 비교용)
          이웃 차 (boxes, 라이다 OBB) 가 있으면 높이 box_h 의 3D 상자를 영상에 투영해 그 안 픽셀을 뺌
          (바닥면 = 차체 그대로, 윗면만 box_margin 넓힘: 차 옆 5 mm 의 차선 쪽 / 연석 선은 살림):
-         바퀴 (파랑) 는 바닥보다 높아 역투영하면 차 뒤로 길게 뻗은 가짜 선이 되기 때문
-      2. 픽셀 광선을 바닥 (z = 0) 과 만나는 점으로 (Camera: 내부 값 + URDF 장착 위치, 실물은 보정 값으로 교체)
+         바퀴 (색 무관) 는 바닥보다 높아 역투영하면 차 뒤로 길게 뻗은 가짜 선이 되기 때문
+      2. 픽셀 광선을 바닥 (z = 0) 과 만나는 점으로 (camera_model.Camera: 시뮬 기본값 또는 로봇별 보정 파일)
       3. 마스크를 바닥 격자 (res m/칸) 로 역투영 (warpPerspective) -> HoughLinesP -> 같은 직선 (각도, 거리) 끼리 합침
          far 0.70 m: 그보다 멀면 픽셀 1 개가 약 1 cm 깊이라 선이 뭉개짐. 나눔 선 (시선과 수직) 은 가까울 때만 보임
       4. 가장 긴 선 방향과 나란한 선 = 차선 쪽 / 연석 선 후보, 수직 선 = 나눔 선 후보
@@ -23,22 +23,16 @@ import math                                                                     
 import cv2                                                                          # 색 변환, 직선 검출
 import numpy as np                                                                  # 배열
 
-
-@dataclass
-class CamParams:
-    width:  int = 640                                                               # 영상 폭 (px)
-    height: int = 480                                                               # 영상 높이 (px)
-    hfov:   float = 0.934                                                           # 수평 화각 (rad, 53.5 deg)
-    tilt_deg: float = 8.0                                                           # 아래로 기울기 (deg)
-    mount:  tuple = (0.020, 0.0, 0.0775)                                            # base_footprint -> 마운트 (m)
-    link:   tuple = (0.015, 0.0, -0.0121)                                           # 마운트 -> 카메라 (마운트 좌표)
+# --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_vision.camera_model import Camera                           # noqa: F401 기존 import 호환
+from pinky_wall_parking_vision.camera_model import CamParams                        # noqa: F401 기존 import 호환
 
 
 @dataclass
 class LineParams:
-    hue:     tuple = (95, 130)                                                      # 파랑 (OpenCV 0~180)
-    sat_min: int = 70                                                               # 채도 최소 (먼 선은 흰 판과 섞여 옅어짐)
-    val_min: int = 40                                                               # 밝기 최소
+    hue:     tuple = (95, 130)                                                      # color 방식: 파랑 (OpenCV 0~180)
+    sat_min: int = 70                                                               # color 방식: 채도 최소 (먼 선은 바닥과 섞여 옅어짐)
+    val_min: int = 40                                                               # color 방식: 밝기 최소
     near:    float = 0.10                                                           # 바닥 점 앞 최소 (m)
     far:     float = 0.70                                                           # 바닥 점 앞 최대 (m, 픽셀 1 개가 약 1 cm 깊이)
     side:    float = 0.60                                                           # 바닥 점 옆 최대 (m)
@@ -62,40 +56,6 @@ class SlotRect:
     length: float                                                                   # 나눔 선 간격 (m)
     width: float                                                                    # 두 긴 선 간격 (m, 하나면 기본값)
     edges: str                                                                      # 본 변: L 차선 쪽, C 연석, D 나눔 선 2
-
-
-class Camera:
-    """Pinhole camera on the Pinky (optical: x right, y down, z forward) for pixel <-> ground."""
-
-    def __init__(self, p=None):
-        p = p or CamParams()
-        self.f = (p.width / 2) / math.tan(p.hfov / 2)                               # 초점 거리 (px, 정사각 픽셀)
-        self.c = (p.width / 2, p.height / 2)                                        # 주점 (camera_info 와 같음)
-        self.size = (p.width, p.height)                                             # 영상 크기 (px)
-        t = math.radians(p.tilt_deg)
-        ry = np.array([[math.cos(t), 0, math.sin(t)], [0, 1, 0], [-math.sin(t), 0, math.cos(t)]])
-        self.pos = np.array(p.mount) + ry @ np.array(p.link)                        # 카메라 위치 (base)
-        self.rot = ry @ np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], dtype=float)  # base <- optical
-
-    def ground(self, u, v):
-        """Return ground points (N, 2) and a validity mask for pixel centers (u, v) (index coords)."""
-        rays = np.stack([(np.asarray(u) + 0.5 - self.c[0]) / self.f,
-                         (np.asarray(v) + 0.5 - self.c[1]) / self.f, np.ones(np.shape(u))])
-        rb = self.rot @ rays                                                        # 광선 (base)
-        ok = rb[2] < -1e-6                                                          # 아래로 향하는 광선
-        s = np.where(ok, -self.pos[2] / np.where(ok, rb[2], -1.0), 0.0)             # 바닥까지 배수
-        return (self.pos[:2, None] + rb[:2] * s).T, ok
-
-    def pixel(self, pts):
-        """Return pixel coords (N, 2, index) and an in-front mask for ground (N, 2) or 3D (N, 3) points."""
-        pts = np.asarray(pts, dtype=float)
-        if pts.shape[1] == 2:
-            pts = np.column_stack([pts, np.zeros(len(pts))])                        # 바닥 점 (z = 0)
-        pb = pts - self.pos                                                         # 카메라 -> 점 (base)
-        po = pb @ self.rot                                                          # optical 좌표
-        ok = po[:, 2] > 1e-6
-        z = np.where(ok, po[:, 2], 1.0)
-        return np.column_stack([self.f * po[:, 0] / z + self.c[0] - 0.5, self.f * po[:, 1] / z + self.c[1] - 0.5]), ok
 
 
 def line_mask(rgb, lp):

@@ -1,9 +1,9 @@
 """src/pinky_wall_parking_sim/pinky_wall_parking_sim/scene_world.py - 장면 YAML -> SDF 월드 (세워 둔 핑키 포함)
 
-역할: 주차 시나리오 장면 (흰 판, 상자 벽, 세워 둔 핑키, 로봇 출발 자세) 을 YAML 로 적으면 핑키 MuJoCo 월드 로더가 읽는 SDF 를 만든다.
+역할: 주차 시나리오 장면 (판, 상자 벽, 세워 둔 핑키, 로봇 출발 자세) 을 YAML 로 적으면 핑키 MuJoCo 월드 로더가 읽는 SDF 를 만든다.
 방법: - 상자: slot_world.add_box 그대로 (visual + collision).
       - 바닥 라인 (주차 칸 선): 두께 0.2 mm visual 상자, 윗면 0.4 mm (collision 없음 -> 충돌·라이다에 안 잡힘, 카메라·화면에만 보임).
-        흰 판도 visual 만, 윗면 0.2 mm. 로봇은 z = 0 바닥을 달리므로 선이 높으면 카메라 역투영 거리가 길어짐
+        판도 visual 만, 윗면 0.2 mm. 로봇은 z = 0 바닥을 달리므로 선이 높으면 카메라 역투영 거리가 길어짐
         (예전 윗면 2.2 mm -> 0.6 m 앞 약 +20 mm). 실물은 로봇·선 모두 판 위 (테이프 두께만 차이)
       - 세워 둔 핑키: 핑키 URDF (펼친 xacro) 의 링크별 visual / collision 을 고정 관절 (각도 0) 위치에 놓은 정지 model.
         mesh 는 package:// 경로 그대로 (월드 로더가 visual mesh 변환, collision mesh 는 라이다·충돌에 씀).
