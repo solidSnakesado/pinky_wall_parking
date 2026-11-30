@@ -10,8 +10,10 @@
 - 모두 use_sim_time (시뮬 /clock). 칸 위치 = 장면의 가운데 칸 (장면 좌표 (slot_x, slot_y), 0 deg, 차선 = 칸 왼쪽)
 - start_y: 로봇 출발 y (장면 좌표, 비우면 0 = 장면 YAML 의 start). 노드에는 출발 (odom 원점) 기준으로 바꿔
   slot_y - start_y, bounds y - start_y 를 넘김 (두 라인 장면 모두 YAML start = 원점)
+- start_yaw: 로봇 출발 방향 (deg, 장면 좌표, + = 왼쪽, 비우면 0). 노드에는 출발 기준 칸 자세 (위치를 -start_yaw 회전,
+  slot_yaw_deg = -start_yaw) 와 돌아간 판을 감싸는 축 나란한 사각형 (bounds, 모서리 쪽은 실제 판보다 넓음) 을 넘김
 인자: scene (config 파일 이름), slot_length, style (multi / video), entry_gear (-1 후진 / +1 전진 진입), slot_x, slot_y,
-      start_y, keep_lines (true = 칸 선 넘지 않기), use_gpu, viewer, camera, physics_config,
+      start_y, start_yaw, keep_lines (true = 칸 선 넘지 않기), use_gpu, viewer, camera, physics_config,
       lidar_model (ideal = /scan 그대로 / real_c1 = 실물 특성 /scan_real + 노드 laser yaw -2.2°, 근거리 보정),
       tol_x (정렬 허용 길이 방향 m, 비우면 SlotParams 기본),
       eval (true = slot_parallel_eval: MuJoCo 정답 위치로 최종 자세·칸 선 침범·이웃 거리·odom 오차 요약),
@@ -33,6 +35,7 @@
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
+import math                                                                         # 출발 방향 회전
 import os                                                                           # 경로 결합
 
 # --- ROS 2 launch ------------------------------------------------------------------
@@ -51,7 +54,7 @@ LIDARS    = {"ideal": ("/scan", 0.0, False),                                    
              "real_c1": ("/scan_real", -2.2, True)}                                 # 짝을 launch 에서 고정
 NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("style", "multi"),
              ("entry_gear", "-1"), ("slot_x", "0.600"), ("slot_y", "-0.200"),
-             ("start_y", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
+             ("start_y", ""), ("start_yaw", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
              ("search", "false"), ("line_margin", "")]                              # 노드 / 장면 인자
 
 
@@ -63,18 +66,27 @@ def setup(context):
         raise ValueError(f"lidar_model must be one of {sorted(LIDARS)}: {lidar}")
     scan, yaw_off, near = LIDARS[lidar]
     dy        = float(arg["start_y"] or 0.0)                                        # 출발 y (장면 좌표)
+    yaw       = math.radians(float(arg["start_yaw"] or 0.0))                        # 출발 방향 (장면 좌표)
+    c, s      = math.cos(yaw), math.sin(yaw)
+
+    def to_start(x, y):                                                             # 장면 좌표 -> 출발 (odom) 기준
+        return c * x + s * (y - dy), -s * x + c * (y - dy)
+    sx, sy    = to_start(float(arg["slot_x"]), float(arg["slot_y"]))
+    board     = [to_start(x, y) for x in (-0.40, 1.40) for y in (-0.32, 0.50)]      # 판 네 모서리
     sim_args  = {"scene": os.path.join(sim_share, "config", arg["scene"]), "start_y": arg["start_y"],
+                 "start_yaw": arg["start_yaw"],
                  **{n: LaunchConfiguration(n) for n, _ in SIM_ARGS}}
     search    = arg["search"].lower() == "true"
     if search:                                                                      # 칸 찾기 = 카메라 필요
         cfg = LaunchConfiguration("physics_config").perform(context)
         sim_args.update(camera="true", physics_config=cfg or "mujoco_real_camera.yaml")
-    params    = {"use_sim_time": True, "slot_x": float(arg["slot_x"]), "slot_y": float(arg["slot_y"]) - dy,
-                 "slot_yaw_deg": 0.0, "slot_side": 1, "length": float(arg["slot_length"]),
+    params    = {"use_sim_time": True, "slot_x": sx, "slot_y": sy,
+                 "slot_yaw_deg": -math.degrees(yaw), "slot_side": 1, "length": float(arg["slot_length"]),
                  "style": arg["style"], "entry_gear": int(arg["entry_gear"]),
                  "keep_lines": arg["keep_lines"].lower() == "true",
                  "laser_yaw_offset_deg": yaw_off, "near_correction": near,
-                 "bounds": [-0.40, 1.40, -0.32 - dy, 0.50 - dy],                    # 판 범위 -> 출발 기준
+                 "bounds": [min(p[0] for p in board), max(p[0] for p in board),     # 판 범위 -> 출발 기준
+                            min(p[1] for p in board), max(p[1] for p in board)],
                  **({"tol_x": float(arg["tol_x"])} if arg["tol_x"] else {}),
                  **({"line_margin": float(arg["line_margin"])} if arg["line_margin"] else {})}  # 비우면 SlotParams 기본
     ev = [Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_eval", name="slot_parallel_eval",
