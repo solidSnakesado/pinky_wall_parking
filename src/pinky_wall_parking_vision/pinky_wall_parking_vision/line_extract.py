@@ -19,6 +19,7 @@
            시야 전체 중간값은 판 밖 방 바닥이 절반을 넘으면 뒤집힘 (검은 판 시뮬, 칸 쪽으로 돌 때)
       mode color: 채도 높은 파란 픽셀 (line_slot.line_mask, 이전 방식, 비교용)
       이웃 차 (boxes, 라이다 OBB) 가 덮는 픽셀은 두 방식 모두 뺀다 (line_slot.occluder_mask)
+      영상은 맨 앞에서 cam.rectify 로 렌즈 왜곡을 편다 (실물 보정 파일, 시뮬 카메라는 그대로)
 실행: 라이브러리 (line_map.LineMap.add, test_line_extract / test_line_slot 에서 호출)
 """
 
@@ -30,7 +31,7 @@ import cv2                                                                      
 import numpy as np                                                                  # 배열
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_vision.line_slot import Camera                              # 카메라 모델
+from pinky_wall_parking_vision.camera_model import Camera                           # 카메라 모델
 from pinky_wall_parking_vision.line_slot import find_slots                          # 칸 조건
 from pinky_wall_parking_vision.line_slot import fit_lines                           # 직선 검출
 from pinky_wall_parking_vision.line_slot import line_mask                           # 파란 픽셀 (color)
@@ -61,6 +62,7 @@ def polarity_of(floor, xp):
 
 def line_top(rgb, occ, cam, lp, xp):
     """Return the uint8 top-view mask (255 = line cell) of one RGB image; occ = pixels covered by neighbor cars."""
+    rgb = cam.rectify(rgb)                                                          # 렌즈 왜곡 펴기 (없으면 그대로)
     if xp.mode == "color":
         mask = line_mask(rgb, lp)
         mask[occ > 0] = 0

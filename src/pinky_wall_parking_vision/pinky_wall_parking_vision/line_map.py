@@ -25,9 +25,10 @@ import cv2                                                                      
 import numpy as np                                                                  # 배열
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_vision.camera_model import Camera                           # 카메라 모델
+from pinky_wall_parking_vision.camera_model import load_camera                      # 로봇별 카메라 파일
 from pinky_wall_parking_vision.line_extract import ExtractParams                    # 선 뽑기 파라미터
 from pinky_wall_parking_vision.line_extract import line_top                         # 선 칸 마스크
-from pinky_wall_parking_vision.line_slot import Camera                              # 카메라 모델
 from pinky_wall_parking_vision.line_slot import find_slots                          # 칸 조건
 from pinky_wall_parking_vision.line_slot import fit_lines                           # 직선 검출
 from pinky_wall_parking_vision.line_slot import LineParams                          # 검출 파라미터
@@ -80,6 +81,11 @@ class LineMap:
         self.seen = np.zeros(self.size[::-1], np.uint16)                            # 보인 횟수
         self.corr = (0.0, 0.0, 0.0)                                                 # 지도 <- odom 보정
         self.ref, self.refs = None, []                                              # 지도 기준 차선 쪽 선
+
+    @classmethod
+    def with_camera(cls, path, **kw):
+        """Return a LineMap using the robot camera file at path ('' = simulator camera)."""
+        return cls(cam=load_camera(path), **kw)
 
     def lane(self, top, lines, pose):
         """Return the lane-side line (map frame) seen in this image, or None (Hough guess -> least squares)."""

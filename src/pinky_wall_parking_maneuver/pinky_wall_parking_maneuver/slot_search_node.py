@@ -10,7 +10,7 @@
         - fuse (지도 선, 이웃 차 중심, odom) -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정 (밀려가는 창, 장마다 흔들림을 평균으로 줄임)
       STOP: 정지, settle 초 뒤 그 confirm_k 개의 중심·방향 평균을 goal 로 한 번 발행 -> DONE. max_dist 를 가도 못 찾으면 FAIL (정지)
-      칸 side 는 주차 노드 slot_side 와 같아야 함 (다르면 경고). 시뮬 = image_topic camera/image_raw, compressed false
+      칸 side 는 주차 노드 slot_side 와 같아야 함 (다르면 경고). 시뮬 = image_topic camera/image_raw, compressed false, camera_file ''
       slot_length = 표준 칸 길이 (주차 노드 length 와 같게). min_scans = 영상을 쓰기 전 처리할 스캔 수 (이웃 차를 지우려면 필요)
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node --ros-args -p use_sim_time:=true
       ros2 service call /slot_search/start std_srvs/srv/Trigger
@@ -70,7 +70,7 @@ class SlotSearchNode(Node):
             ("image_topic", "camera/image_raw"), ("compressed", False), ("image_period", 0.2),
             ("cruise_v", 0.03), ("k_yaw", 1.5), ("max_dist", 0.6), ("need", "cam+lidar"),
             ("confirm_k", 6), ("confirm_tol", 0.005), ("slot_side", 1), ("settle", 0.5), ("min_scans", 3),
-            ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("slot_length", 0.230))}
+            ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("slot_length", 0.230), ("camera_file", ""))}
         self.op, self.fp, self.bridge = ObsParams(), FusionParams(length=p["slot_length"]), CvBridge()
         self.phase, self.odom, self.lidar, self.start = "IDLE", None, None, None    # 상태, odom, 라이다 tf, 출발
         self.map, self.track, self.hits, self.img_t = None, None, [], -1e9          # 지도, 원통, 연속 후보, 영상 시각
@@ -106,7 +106,8 @@ class SlotSearchNode(Node):
         if self.odom is None or self.phase == "CRUISE":
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
-        self.start, self.map, self.track, self.hits, self.scans = self.odom, LineMap(), PuckTrack(self.op), [], 0
+        self.start, self.track, self.hits, self.scans = self.odom, PuckTrack(self.op), [], 0
+        self.map = LineMap.with_camera(self.p["camera_file"])                       # 칸 선 지도 (카메라 파일)
         self.set_phase("CRUISE")
         response.success, response.message = True, "started"
         return response
