@@ -27,7 +27,7 @@ def wall_scan(d, half_deg=80):
 
 def quiet(**kw):
     """Model with only the named effects on."""
-    base = dict(return_prob=[], near_r=[], near_bias=[], sigma=0.0, near_drop=0.0, yaw_offset_deg=0.0)
+    base = {"return_prob": [], "near_r": [], "near_bias": [], "sigma": 0.0, "near_drop": 0.0, "yaw_offset_deg": 0.0}
     return ScanModel(**{**base, **kw})
 
 

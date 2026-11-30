@@ -22,11 +22,9 @@ src/pinky_wall_parking_perception/pinky_wall_parking_perception/slot_detector.py
 # ==================== 표준 라이브러리 ======================
 import math                                                                         # 각도 계산
 
-# ==================== 외부 라이브러리 ======================
-import numpy as np                                                                  # 점 좌표 변환
-
-# ==================== ROS 2 ================================
+# ==================== ROS 2, 외부 라이브러리 ===============
 from geometry_msgs.msg import Point, PoseStamped                                    # 결과 자세, 표시 점
+import numpy as np                                                                  # 점 좌표 변환
 import rclpy                                                                        # ROS 2 파이썬
 from rclpy.node import Node                                                         # 노드 기본 클래스
 from rclpy.qos import qos_profile_sensor_data                                       # best-effort QoS
@@ -38,7 +36,7 @@ from visualization_msgs.msg import Marker, MarkerArray                          
 
 # ==================== 이 패키지 ============================
 from pinky_wall_parking_perception.line_extraction import (                         # 직선 추출
-    LineParams, REAL_NEAR, extract_lines, scan_to_points)
+    extract_lines, LineParams, REAL_NEAR, scan_to_points)
 from pinky_wall_parking_perception.slot_geometry import find_slot_any               # 칸 모양 맞추기
 
 # =========================================================
