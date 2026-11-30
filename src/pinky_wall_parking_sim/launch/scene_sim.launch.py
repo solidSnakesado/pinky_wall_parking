@@ -7,6 +7,7 @@
      physics_config: MuJoCo 설정 YAML. 비우면 포크 기본값, 이름만 주면 이 패키지 config/ 에서 찾음
      (실물 카메라 640x480, 화각 53.5° = mujoco_real_camera.yaml)
      start_y: 로봇 출발 y (m, 장면 좌표). 비우면 장면 YAML 의 start 그대로 (칸 옆 거리 바꿔 시험할 때)
+     start_yaw: 로봇 출발 방향 (deg, 장면 좌표, + = 왼쪽). 비우면 YAML 그대로 (차선과 나란하지 않게 출발)
   3. 세워 둔 핑키 정답 위치 static tf: world -> parked_<i> (평가용)
   4. lidar_model: ideal (기본, /scan 그대로) / real_c1 (scan_realism_node: /scan -> 실물 특성 -> /scan_real,
      값 = config/lidar_real_c1.yaml). 처리 노드는 scan:=/scan_real 로 remap
@@ -43,7 +44,7 @@ SCENE     = os.path.join(get_package_share_directory("pinky_wall_parking_sim"), 
 CONFIG    = os.path.join(get_package_share_directory("pinky_wall_parking_sim"), "config")
 LIDARS    = {"ideal": "", "real_c1": "lidar_real_c1.yaml"}                          # 라이다 모델 -> 특성 파일
 ARGS      = [("scene", SCENE), ("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
-             ("physics_config", ""), ("start_y", ""), ("lidar_model", "ideal")]
+             ("physics_config", ""), ("start_y", ""), ("start_yaw", ""), ("lidar_model", "ideal")]
 
 
 def setup(context):
@@ -51,12 +52,16 @@ def setup(context):
     start_y = LaunchConfiguration("start_y").perform(context)                       # 비우면 YAML 그대로
     if start_y:
         scene.setdefault("start", {})["y"] = float(start_y)
+    start_yaw = LaunchConfiguration("start_yaw").perform(context)                   # 비우면 YAML 그대로
+    if start_yaw:
+        scene.setdefault("start", {})["yaw_deg"] = float(start_yaw)
     name  = scene.get("name", "scene")
     world = write_scene_world(WORLD_DIR / f"scene_{name}.world", scene, expand_urdf() if scene.get("parked") else None)
     _, parked = scene_poses(scene)
     print(f"[pinky_wall_parking_sim] scene {name}: boxes {len(scene.get('boxes', []))}, parked "
           + ", ".join(f"({x:.3f}, {y:.3f}, {math.degrees(yaw):.1f} deg)" for x, y, yaw in parked)
-          + f", start y {scene.get('start', {}).get('y', 0.0):.3f}, world={world}")
+          + f", start y {scene.get('start', {}).get('y', 0.0):.3f}"
+          + f" yaw {scene.get('start', {}).get('yaw_deg', 0.0):.1f} deg, world={world}")
     pinky = os.path.join(get_package_share_directory("pinky_mujoco"), "launch", "launch_sim.launch.py")
     args  = {"world": str(world), **{k: LaunchConfiguration(k) for k in ("use_gpu", "viewer", "camera")}}
     cfg   = LaunchConfiguration("physics_config").perform(context)                  # 비우면 포크 기본 설정
