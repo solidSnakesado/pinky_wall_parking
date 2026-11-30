@@ -5,10 +5,11 @@
         차선 쪽 선 (-0.14) 과 연석 선 (-0.26) 을 거리 3 mm, 각도 1 deg 안으로 찾음
       - 색 방식 (mode color, 이전) 은 흰 바닥 + 파란 선만 찾고 검은 / 흰 선은 하나도 못 찾음
       - 바닥의 검은 사각형 110 x 120 mm (핑키 차체 정도의 넓은 덩어리, 시야 안) 는 필터 폭 (30 mm) 보다 넓어 선이 아님.
-        시야 가장자리에 걸쳐 잘린 덩어리는 가는 띠로 보일 수 있음 (가장자리를 따라 가는 선과 구분 불가, 선을 살리는 쪽)
       - polarity auto: 밝은 바닥 = dark, 어두운 바닥 = bright
       - 검은 판 + 흰 선에서 판 밖 (연석 선 바깥) 이 밝은 방 바닥이고 로봇이 칸 쪽으로 45 deg 돌아 시야 대부분이
         판 밖이어도 극성은 로봇 앞 주행 경로 기준이라 bright 로 유지, 흰 선을 찾음
+      - 같은 판 (가장자리 -0.32) 을 직진 / 칸 쪽 10, 20 deg / 옆 -40 mm 자세로 봐도 판 가장자리는 선이 아님
+        (시야에 잘린 판 밖 쐐기 끝, 비스듬한 가장자리의 계단 칸). step 0 (이전) 이면 10 deg 에서 가장자리가 잡힘
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_vision/test/test_line_extract.py
 """
 
@@ -101,3 +102,13 @@ def test_polarity_from_robot_path():
     ys = board_ys(detect(rgb, xp=xp)[1], pose)
     for want in (-0.14, -0.26):                                                     # 흰 차선 쪽 선, 연석 선
         assert min((abs(y - want) for y in ys), default=1.0) < 0.003, (want, ys)
+
+
+def test_board_edge_is_not_a_line():
+    def edge_found(pose, xp):
+        rgb = off_board(render(pose, line=np.array(WHITE), floor=np.array(BLACK)), pose, -0.32)
+        return any(abs(y + 0.32) < 0.010 for y in board_ys(detect(rgb, xp=xp)[1], pose))
+    turned = (0.1, 0.0, -math.radians(10))
+    for pose in ((0.1, 0.0, 0.0), turned, (0.1, 0.0, -math.radians(20)), (0.1, -0.04, 0.0)):
+        assert not edge_found(pose, ExtractParams()), pose
+    assert edge_found(turned, ExtractParams(step=0))                                # 경계 응답을 안 버리면 잡힘
