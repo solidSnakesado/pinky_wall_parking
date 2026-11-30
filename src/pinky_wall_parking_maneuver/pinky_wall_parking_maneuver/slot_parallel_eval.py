@@ -6,7 +6,9 @@
          slot_parallel/goal (PoseStamped, 탐색으로 찾은 칸, 있으면 정답 칸과 비교)
 - 계산 (DRIVE / ALIGN 동안 20 Hz): 칸 선 침범 깊이 (정답 / odom, slot_parallel.line_intrusion),
          칸 폭 방향 선 (차선 쪽 / 연석 쪽) 넘침 깊이 (정답, slot_parallel.side_overshoot, 최대와 끝 자세),
-         이웃 핑키 차체와의 최소 거리 (정답, 겹치면 0), odom 과 정답의 위치·방향 차이 최대
+         이웃 핑키 차체와의 최소 거리 (정답, 겹치면 0), odom 과 정답의 위치·방향 차이 최대.
+         진단: 최소 거리가 나온 시각 (DRIVE 시작부터 s)·상태·정답 자세·핑키 번호, 겹친 샘플 수,
+         정답 위치가 한 샘플 사이에 가장 크게 바뀐 거리 (튄 값 확인)
 - 출력 : DONE / STOP / FAIL 때 요약 한 줄 (최종 칸 좌표 차체 중심 x, y, yaw 를 정답과 odom 으로)
 - 파라미터: slot_x, slot_y, slot_yaw_deg, slot_side (정답 칸, slot_parallel_node 와 같은 값, odom 기준) + SlotParams
 실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py eval:=true ...
@@ -83,6 +85,8 @@ class SlotParallelEval(Node):
         self.clear = math.inf                                                       # 이웃 최소 거리 (m)
         self.err_xy = self.err_yaw = 0.0                                            # odom 오차 최대
         self.samples = 0
+        self.near, self.hits, self.jump = None, 0, 0.0                              # 최소 거리 시점, 겹침 수, 최대 이동
+        self.prev = self.t0 = None                                                  # 이전 정답 위치, DRIVE 시작 시각
 
     @staticmethod
     def pose(msg_pose):
@@ -107,15 +111,17 @@ class SlotParallelEval(Node):
     def neighbors(self):
         """Parked Pinky boxes from tf world -> parked_<i> (looked up once)."""
         if self.parked is None:
-            found = []
+            found, at = [], []
             for i in range(self.max_parked):
                 if not self.buf.can_transform("world", f"parked_{i}", Time()):
                     break
                 t = self.buf.lookup_transform("world", f"parked_{i}", Time()).transform
+                at.append(f"({t.translation.x * 1000:+.0f}, {t.translation.y * 1000:+.0f}) mm")
                 found.append(robot_obb((t.translation.x, t.translation.y, yaw_of(t.rotation)), self.op))
             if found:
                 self.parked = found
-                self.get_logger().info(f"parked pinky: {len(found)}")
+                gt = f"({self.gt[0] * 1000:+.0f}, {self.gt[1] * 1000:+.0f}) mm" if self.gt else "none"
+                self.get_logger().info(f"parked pinky: {len(found)} at {', '.join(at)} | truth now {gt}")
         return self.parked or []
 
     def on_state(self, msg):
@@ -133,9 +139,17 @@ class SlotParallelEval(Node):
         self.intr_gt   = max(self.intr_gt, line_intrusion(self.gt, self.slot, self.sp, self.op))
         self.intr_odom = max(self.intr_odom, line_intrusion(self.odom, self.slot, self.sp, self.op))
         self.over      = max(self.over, side_overshoot(self.gt, self.slot, self.sp, self.op))
-        me = robot_obb(self.gt, self.op)
+        me, now = robot_obb(self.gt, self.op), self.get_clock().now().nanoseconds * 1e-9
+        self.t0 = now if self.t0 is None else self.t0
+        if self.prev is not None:
+            step = math.dist(self.gt[:2], self.prev[:2])                            # 한 샘플 이동
+            self.jump = max(self.jump, step)
+        self.prev = self.gt
         if nbs:
-            self.clear = min(self.clear, min(obb_distance(me, b) for b in nbs))
+            d, i = min((obb_distance(me, b), k) for k, b in enumerate(nbs))
+            self.hits += d == 0.0
+            if d < self.clear:
+                self.clear, self.near = d, (now - self.t0, self.phase, self.gt, i)
         self.err_xy  = max(self.err_xy, math.hypot(self.gt[0] - self.odom[0], self.gt[1] - self.odom[1]))
         dyaw = (self.gt[2] - self.odom[2] + math.pi) % (2 * math.pi) - math.pi
         self.err_yaw = max(self.err_yaw, abs(dyaw))
@@ -159,6 +173,12 @@ class SlotParallelEval(Node):
             f" | neighbor min gap {clear} | odom err max {self.err_xy * 1000:.1f} mm "
             f"{math.degrees(self.err_yaw):.2f} deg ({self.samples} samples)"
             + (f" | found slot {self.slot_error()}" if self.found else ""))
+        if self.near:
+            t, ph, g, i = self.near
+            self.get_logger().info(
+                f"EVAL gap at {t:.1f} s {ph}: truth ({g[0] * 1000:+.1f}, {g[1] * 1000:+.1f}) mm "
+                f"{math.degrees(g[2]):+.1f} deg, parked_{i} | overlap samples {self.hits} "
+                f"| max step {self.jump * 1000:.1f} mm")
 
 
 def main(args=None):
