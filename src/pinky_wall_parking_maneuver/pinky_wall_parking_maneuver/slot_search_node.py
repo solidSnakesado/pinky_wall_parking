@@ -1,20 +1,18 @@
 """src/pinky_wall_parking_maneuver/pinky_wall_parking_maneuver/slot_search_node.py - 칸 위치 모르는 상태에서 평행 칸 찾기 (ROS 2 노드)
 
 역할: 차선을 따라 저속 직진하며 카메라 칸 선 지도 (line_map) 와 라이다 앞뒤 차 (원통) 를 쌓고, slot_fusion 으로 빈 칸을
-      확정하면 정지해서 slot_parallel/goal 로 주차 노드 (slot_parallel_node) 에 넘긴다.
-- 구독 : 영상 (image_topic, Image 또는 compressed = true 면 CompressedImage, reliable depth 1), odom, scan, tf
-- 발행 : cmd_vel, slot_parallel/goal (PoseStamped, odom, 칸 중심·방향), slot_search/state (String). 서비스: slot_search/start
+      확정하면 정지해서 주차 노드 (slot_parallel_node) 에 넘긴다.
+- 구독 : 영상 (image_topic, compressed = true 면 CompressedImage, reliable depth 1), odom, scan, tf
+- 발행 : cmd_vel, slot_parallel/goal (PoseStamped, odom) + slot_parallel/goal_size (Vector3Stamped, 잰 칸 길이·폭,
+         같은 header, goal 보다 먼저), slot_search/state (String). 서비스: slot_search/start
 방법: CRUISE: 출발 방향 유지 (w = -k_yaw x 방향 오차) 로 cruise_v 직진, 영상은 image_period 마다 한 장
         - 자세: 출발 기준 (출발 = 원점, 진행 = +x. 실물 odom 은 누적되어 그대로 쓰면 선 지도 범위 밖), goal 만 odom.
           영상·스캔은 찍힌 시각 (header stamp) 의 odom (기록 약 20 s 보간): 영상이 늦게 오면 구분선이 지도에서 흩어짐
-        - 라이다: 스캔 -> 출발 기준 점 -> LidarView: 원통 원 맞춤 누적 = 이웃 차 중심, 모든 점 격자 누적 = 물체가 있는 곳
-        - 카메라: LineMap.add (영상, 자세, 이웃 차 상자 = 로봇 기준, 로봇 진행 방향과 나란하다고 봄) -> 지도 선
-        - fuse (지도 선, 이웃 차 중심, 자세, 물체가 있는 곳) -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
-          최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정 (밀려가는 창, 장마다 흔들림을 평균으로 줄임)
-      STOP: 정지, settle 초 뒤 그 confirm_k 개의 중심·방향 평균을 goal 로 한 번 발행 -> DONE. max_dist 를 가도 못 찾으면 FAIL (정지)
-      칸 side 는 주차 노드 slot_side 와 같아야 함 (다르면 경고). 시뮬 = image_topic camera/image_raw, compressed false, camera_file ''
-      slot_length = 표준 칸 길이 (주차 노드 length 와 같게). min_scans = 영상을 쓰기 전 처리할 스캔 수 (이웃 차를 지우려면 필요)
-      칸 안에 라이다 점이 쌓이면 (occupancy.LidarView, 모양 무관) 그 칸은 찬 칸 -> 후보에서 빠지고 계속 직진해 다음 칸을 찾음
+        - 라이다: 스캔 -> LidarView (원통 = 이웃 차 중심, 모든 점 격자 = 물체가 있는 곳, 모양 무관 -> 찬 칸은 후보에서 뺌)
+        - 카메라: LineMap.add (영상, 자세, 이웃 차 상자) -> 지도 선 -> fuse -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
+          최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정
+      STOP: 정지, settle 초 뒤 confirm_k 개의 중심·방향·크기 평균을 goal 로 -> DONE. max_dist 를 가도 못 찾으면 FAIL
+      slot_side 는 주차 노드와 같아야 함. slot_length = 표준 칸 길이. min_scans = 영상 전에 처리할 스캔 수
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node 뒤 ros2 service call /slot_search/start std_srvs/srv/Trigger
 """
 
@@ -27,6 +25,7 @@ from cv_bridge import CvBridge                                                  
 from cv_bridge import CvBridgeError                                                 # 영상 형식 오류
 from geometry_msgs.msg import PoseStamped                                           # 칸 goal
 from geometry_msgs.msg import Twist                                                 # 속도 명령
+from geometry_msgs.msg import Vector3Stamped                                        # 잰 칸 크기
 from nav_msgs.msg import Odometry                                                   # odom
 import numpy as np                                                                  # 평균
 from pinky_wall_parking_perception.line_extraction import REAL_NEAR                 # 실물 근거리 보정표
@@ -36,7 +35,6 @@ from rclpy.node import Node                                                     
 from rclpy.qos import qos_profile_sensor_data                                       # 센서 QoS
 from rclpy.qos import QoSProfile                                                    # 영상 QoS
 from rclpy.qos import ReliabilityPolicy                                             # 영상 QoS
-from rclpy.time import Time                                                         # tf 최신
 from sensor_msgs.msg import CompressedImage                                         # 압축 영상
 from sensor_msgs.msg import Image                                                   # 원본 영상
 from sensor_msgs.msg import LaserScan                                               # 라이다
@@ -50,6 +48,7 @@ from pinky_wall_parking_maneuver.obstacles import body_half                     
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 원통·차체 파라미터
 from pinky_wall_parking_maneuver.occupancy import LidarView                         # 원통 + 물체 있는 곳 누적
 from pinky_wall_parking_maneuver.ros_helpers import compose                         # 자세 곱
+from pinky_wall_parking_maneuver.ros_helpers import lidar_mount                     # 라이다 장착 자세
 from pinky_wall_parking_maneuver.ros_helpers import pose_at                         # 찍힌 시각의 odom
 from pinky_wall_parking_maneuver.ros_helpers import relative                        # 출발 기준 자세
 from pinky_wall_parking_maneuver.ros_helpers import scan_points                     # 스캔 -> 점
@@ -78,6 +77,7 @@ class SlotSearchNode(Node):
         self.tfl = TransformListener(self.buf, self)
         self.cmd_pub   = self.create_publisher(Twist, "cmd_vel", 10)
         self.goal_pub  = self.create_publisher(PoseStamped, "slot_parallel/goal", 10)
+        self.size_pub  = self.create_publisher(Vector3Stamped, "slot_parallel/goal_size", 10)
         self.state_pub = self.create_publisher(String, "slot_search/state", 10)
         self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.create_subscription(LaserScan, "scan", self.on_scan, qos_profile_sensor_data)
@@ -114,10 +114,7 @@ class SlotSearchNode(Node):
     def on_scan(self, msg):
         if self.odom is None or self.phase != "CRUISE":
             return
-        if self.lidar is None and self.buf.can_transform("base_footprint", msg.header.frame_id, Time()):
-            t = self.buf.lookup_transform("base_footprint", msg.header.frame_id, Time()).transform
-            self.lidar = (t.translation.x, t.translation.y,                         # base <- 라이다 + 장착 보정
-                          yaw_of(t.rotation) + math.radians(self.p["laser_yaw_offset_deg"]))
+        self.lidar = self.lidar or lidar_mount(self.buf, msg.header.frame_id, self.p["laser_yaw_offset_deg"])
         if self.lidar is None:
             return
         sensor = compose(relative(self.start, pose_at(self.hist, stamp(msg), self.odom)), self.lidar)
@@ -183,10 +180,13 @@ class SlotSearchNode(Node):
         msg.header.frame_id, msg.header.stamp = "odom", self.get_clock().now().to_msg()
         msg.pose.position.x, msg.pose.position.y = cx, cy
         msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        size = Vector3Stamped(header=msg.header)                                    # 잰 칸 크기 (goal 과 같은 시각)
+        size.vector.x, size.vector.y = float(np.mean([s.length for s in h])), float(np.mean([s.width for s in h]))
+        self.size_pub.publish(size)                                                 # 크기 먼저, 그다음 goal
         self.goal_pub.publish(msg)
         self.get_logger().info(f"goal slot ({cx:.3f}, {cy:.3f}, {math.degrees(yaw):.1f} deg, side {side}), "
-                               f"from start ({rel[0]:.3f}, {rel[1]:.3f}), length {h[-1].length:.3f}, "
-                               f"width {h[-1].width:.3f}, {h[-1].src}")
+                               f"from start ({rel[0]:.3f}, {rel[1]:.3f}), length {size.vector.x:.3f}, "
+                               f"width {size.vector.y:.3f}, {h[-1].src}")
         self.set_phase("DONE")
 
 

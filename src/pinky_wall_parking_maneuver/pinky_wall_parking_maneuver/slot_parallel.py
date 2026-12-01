@@ -13,6 +13,7 @@
       line_intrusion = 차체가 이웃 칸 안으로 들어간 깊이 (칸 띠로 자른 차체 다각형, 주행 감시용).
       side_overshoot = 차체가 칸 폭 방향 선 (차선 쪽 / 연석 쪽) 을 넘은 깊이 (끝 자세 평가용).
       neighbor_boxes = 앞뒤 이웃 칸 중심 assoc 안의 라이다 원통 -> 이웃 핑키 상자 (칸 방향).
+      plan_area = 칸 밖 계획 범위 (칸과 출발 자세 둘레, 칸 길이의 area 배). 판·주차장 크기는 쓰지 않음.
       max_gears = 전체 기어 수 상한. 넘으면 못 들어가는 칸 (짧은 왕복 수십 번은 추종기가 따라가지 못함:
         170 mm 칸 + keep_lines 는 칸 안 85 번, 끝 위치 폭 방향 약 40 mm 어긋남). why (dict) 에 실패 이유.
 실행: 라이브러리 (주차 노드, 단위 시험에서 호출).
@@ -58,6 +59,7 @@ class SlotParams:
     keep_lines: bool = False                                                        # True: 앞뒤 이웃 칸도 장애물 (칸 선 넘지 않기)
     line_margin: float = 0.0                                                        # keep_lines 칸 선 여유 (m, 칸 쪽으로)
     max_gears: int = 30                                                             # 전체 기어 수 상한 (230 칸 13, 170 칸 23~24)
+    area:    float = 2.0                                                            # 칸 밖 계획 범위 = 칸 길이의 이 배수
 
 
 @dataclass
@@ -80,6 +82,18 @@ class Slot:
         dx, dy = p[0] - self.cx, p[1] - self.cy                                     # 칸 중심 기준
         a = math.atan2(math.sin(p[2] - self.yaw), math.cos(p[2] - self.yaw))        # 칸 기준 방향
         return (c * dx + s * dy, self.side * (-s * dx + c * dy), self.side * a)
+
+
+def plan_area(start, slot, sp):
+    """Return the outside search bounds (x0, x1, y0, y1, world) around the slot and the start, in slot lengths.
+
+    Slot frame: along +-area x length, from the curb side half a slot width beyond the curb line to area x length
+    beyond the lane line; plus the start +- one slot length. No board or lot size is assumed.
+    """
+    a, w = sp.area * sp.length, sp.width
+    pts = [slot.to_world((x, y, 0.0))[:2] for x in (-a, a) for y in (-w, w / 2 + a)]
+    pts += [(start[0] + dx, start[1] + dy) for dx in (-sp.length, sp.length) for dy in (-sp.length, sp.length)]
+    return (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
 
 
 def plan_slot_parallel(start, slot, neighbors, bounds, car, op, sp=None, hp=None, why=None):
