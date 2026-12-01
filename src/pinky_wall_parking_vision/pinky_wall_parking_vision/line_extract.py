@@ -10,13 +10,18 @@
            채우면 차에 닿은 선이 차 쪽으로 늘어나 넓어짐. 한계: 시야 가장자리를 따라 가는 선은 못 찾음
         2. top-hat (주변보다 밝은 가는 띠) / black-hat (어두운 가는 띠), 필터 폭 line_max:
            그보다 넓은 덩어리 (검은 핑키 차체, 큰 그림자, 판 바깥) 는 선이 아님.
-           넓은 덩어리의 경계 (가는 띠를 지운 그림에서 step 칸 안에 밝기가 contrast_min 이상 바뀌는 곳) 의 응답은 버림:
+           넓은 덩어리의 경계 (가는 띠를 지운 그림에서 step 칸 안의 밝기 변화가 그 칸 띠 대비의 edge 배 이상) 의 응답은 버림:
            격자에 비스듬한 경계 (판 가장자리) 의 계단 칸이 점선처럼 남아 직선으로 잡히던 것을 막음 (step 0 = 끔)
-        3. 문턱 = max(contrast_min, half x 가장 뚜렷한 선 대비 (보인 칸 peak_pct 백분위)) 이상 = 선:
+        3. 문턱 = max(바닥 잡음 기준, half x 가장 뚜렷한 선 대비 (잡음 기준을 넘는 칸의 peak_pct 백분위)) 이상 = 선:
            대비가 큰 선 (흰 / 검정) 도 선 가장자리의 섞인 픽셀까지 넓어지지 않음 (반값 폭).
-           polarity auto = 바닥 밝기로 정함 (밝은 바닥 = 어두운 선, 어두운 바닥 = 밝은 선), dark / bright / both 고정 가능.
-           바닥 밝기 = 로봇 바로 앞 주행 경로 (앞 ref_x, 좌우 ref_y) 의 중간 밝기 (비어 있으면 보인 칸 전체):
-           시야 전체 중간값은 판 밖 방 바닥이 절반을 넘으면 뒤집힘 (검은 판 시뮬, 칸 쪽으로 돌 때)
+           바닥 잡음 기준 = 응답의 중간값 + noise_k x 퍼짐 (MAD, 최소 밝기 1 단계): 밝기 절대값 (이전 40) 대신
+           그 영상의 바닥 무늬·잡음보다 얼마나 튀는지로 정함 (조명·노출이 바뀌어도 같은 기준).
+           1호기 실물 (검은 판, 2026-12-01): 퍼짐 3.0~4.4 -> 기준 26~38, 흰 선 대비 약 79
+           polarity auto = 밝은 띠 / 어두운 띠를 따로 뽑아 긴 띠 (score_len 이상 덩어리의 길이 합) 가 많은 쪽으로 정함,
+           긴 띠가 없으면 (또는 같으면) 가장 뚜렷한 띠 대비가 큰 쪽. dark / bright / both 고정 가능.
+           바닥 밝기 절대값 (이전 128 기준) 으로 정하면 실물에서 뒤집힘: 검은 판이 조명 반사·자동 노출로
+           회색조 166 으로 찍혀 흰 선을 버림 (2026-12-01 1호기)
+           이웃 차 칸을 채우는 바닥 밝기 = 로봇 바로 앞 주행 경로 (앞 ref_x, 좌우 ref_y) 의 중간 밝기 (비어 있으면 보인 칸 전체)
       mode color: 채도 높은 파란 픽셀 (line_slot.line_mask, 이전 방식, 비교용)
       이웃 차 (boxes, 라이다 OBB) 가 덮는 픽셀은 두 방식 모두 뺀다 (line_slot.occluder_mask)
       영상은 맨 앞에서 cam.rectify 로 렌즈 왜곡을 편다 (실물 보정 파일, 시뮬 카메라는 그대로)
@@ -45,19 +50,54 @@ class ExtractParams:
     mode: str = "contrast"                                                          # contrast / color
     polarity: str = "auto"                                                          # auto / dark / bright / both
     line_max: float = 0.030                                                         # 선 최대 폭 = 필터 폭 (m)
-    contrast_min: int = 40                                                          # 선 대비 최소 (회색조, 0~255)
-    ref_x: tuple = (0.10, 0.25)                                                     # 극성 기준 영역: 앞 (m)
-    ref_y: float = 0.05                                                             # 극성 기준 영역: 좌우 (m)
+    noise_k: float = 8.0                                                            # 선 대비 최소 = 바닥 잡음의 이 배수
+    ref_x: tuple = (0.10, 0.25)                                                     # 바닥 밝기 영역: 앞 (m)
+    ref_y: float = 0.05                                                             # 바닥 밝기 영역: 좌우 (m)
     half: float = 0.35                                                              # 문턱 = 가장 뚜렷한 선 대비의 이 비율
     step: int = 5                                                                   # 넓은 덩어리 경계 판정 창 (칸, 0 = 끔)
-    peak_pct: float = 99.5                                                          # 가장 뚜렷한 선 대비 (보인 칸 백분위)
+    peak_pct: float = 90.0                                                          # 가장 뚜렷한 선 대비 (잡음 넘는 칸 백분위)
+    edge: float = 0.5                                                               # 경계 판정: 바닥 계단 / 띠 대비
+    score_len: float = 0.10                                                         # 극성 판단: 긴 띠 최소 길이 (m)
 
 
-def polarity_of(floor, xp):
-    """Return 'dark' (dark lines on a light floor) or 'bright' from the median floor brightness (0~255)."""
-    if xp.polarity != "auto":
-        return xp.polarity
-    return "dark" if floor >= 128 else "bright"
+def stripes(gray, hidden, op, kernel, xp):
+    """Return (thin-stripe response, noise floor) of gray (op MORPH_OPEN = bright, MORPH_CLOSE = dark stripes)."""
+    base = cv2.morphologyEx(gray, op, kernel)                                       # 가는 띠를 지운 바닥
+    hat = cv2.absdiff(gray, base)                                                   # top-hat / black-hat
+    floor = noise_floor(hat, hidden, xp)                                            # 경계를 버리기 전 응답으로 잼
+    if xp.step > 0:                                                                 # 넓은 덩어리의 경계는 선이 아님
+        box = np.ones((xp.step, xp.step), np.uint8)
+        edge = cv2.morphologyEx(base, cv2.MORPH_GRADIENT, box)                      # 바닥 계단 크기
+        hat[edge >= np.maximum(hat * xp.edge, 1)] = 0                               # 띠 대비의 edge 배 이상이면 경계
+    hat[hidden] = 0
+    return hat, floor
+
+
+def noise_floor(resp, hidden, xp):
+    """Return the smallest response that counts as a line: median + noise_k x robust spread of the floor."""
+    v = resp[~hidden].astype(np.float32)
+    if not v.size:
+        return 255.0
+    med = float(np.median(v))
+    return med + xp.noise_k * max(1.4826 * float(np.median(np.abs(v - med))), 1.0)  # 퍼짐 최소 = 밝기 1 단계
+
+
+def peak(resp, floor, hidden, xp):
+    """Return the contrast of the clearest stripe (peak_pct percentile of the cells above the noise floor)."""
+    v = resp[~hidden & (resp >= floor)]
+    return float(np.percentile(v, xp.peak_pct)) if v.size else 0.0
+
+
+def cut(resp, floor, hidden, xp):
+    """Return the uint8 mask (255 = line cell) of response resp at max(noise floor, half x peak)."""
+    return np.where(resp >= max(floor, xp.half * peak(resp, floor, hidden, xp)), 255, 0).astype(np.uint8)
+
+
+def long_stripes(mask, min_cells):
+    """Return the summed extent (cells) of connected blobs at least min_cells long: how line-like the mask is."""
+    stats = cv2.connectedComponentsWithStats(mask, connectivity=8)[2][1:]           # 배경 뺌
+    ext = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) if len(stats) else np.zeros(0)
+    return int(ext[ext >= min_cells].sum())
 
 
 def line_top(rgb, occ, cam, lp, xp):
@@ -83,20 +123,19 @@ def line_top(rgb, occ, cam, lp, xp):
         src[lab[seen]] = gray[seen]
         gray = src[lab]
     k = int(xp.line_max / lp.res) | 1                                               # 필터 폭 (칸, 홀수)
-    kernel, box = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)), np.ones((xp.step, xp.step), np.uint8)
-    pol = polarity_of(floor, xp)
-    resp = np.zeros_like(gray)
-    for want, op in (("dark", cv2.MORPH_CLOSE), ("bright", cv2.MORPH_OPEN)):
-        if pol in (want, "both"):
-            base = cv2.morphologyEx(gray, op, kernel)                               # 가는 띠를 지운 바닥
-            hat = cv2.absdiff(gray, base)                                           # black-hat / top-hat
-            if xp.step > 0:                                                         # 넓은 덩어리의 경계는 선이 아님
-                hat[cv2.morphologyEx(base, cv2.MORPH_GRADIENT, box) >= xp.contrast_min] = 0
-            resp = np.maximum(resp, hat)
-    resp[hidden] = 0
-    thr = max(xp.contrast_min, xp.half * np.percentile(resp[~hidden], xp.peak_pct)) if (~hidden).any() else 255
-    top = np.where(resp >= thr, 255, 0).astype(np.uint8)
-    return top
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+    hats = {"dark": stripes(gray, hidden, cv2.MORPH_CLOSE, kernel, xp),
+            "bright": stripes(gray, hidden, cv2.MORPH_OPEN, kernel, xp)}            # 극성 -> (응답, 잡음 기준)
+    if xp.polarity == "both":
+        (dark, fd), (bright, fb) = hats["dark"], hats["bright"]
+        return cut(np.maximum(dark, bright), max(fd, fb), hidden, xp)
+    if xp.polarity != "auto":
+        return cut(*hats[xp.polarity], hidden, xp)
+    tops = {pol: cut(hat, floor, hidden, xp) for pol, (hat, floor) in hats.items()}
+    score = {pol: long_stripes(top, int(xp.score_len / lp.res)) for pol, top in tops.items()}
+    if score["dark"] == score["bright"]:                                            # 긴 띠 없음 (또는 같음): 대비 큰 쪽
+        score = {pol: peak(hat, floor, hidden, xp) for pol, (hat, floor) in hats.items()}
+    return tops[max(score, key=score.get)]                                          # 긴 띠가 많은 쪽 = 선
 
 
 def detect(rgb, cam=None, lp=None, boxes=None, xp=None):
