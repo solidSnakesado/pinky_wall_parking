@@ -5,13 +5,14 @@
 - 구독 : 영상 (image_topic, Image 또는 compressed = true 면 CompressedImage, reliable depth 1), odom, scan, tf
 - 발행 : cmd_vel, slot_parallel/goal (PoseStamped, odom, 칸 중심·방향), slot_search/state (String). 서비스: slot_search/start
 방법: CRUISE: 출발 방향 유지 (w = -k_yaw x 방향 오차) 로 cruise_v 직진, 영상은 image_period 마다 한 장
-        - 라이다: 스캔 -> odom 점 -> 원통 원 맞춤 -> PuckTrack (odom 누적) = 이웃 차 중심
+        - 라이다: 스캔 -> odom 점 -> LidarView: 원통 원 맞춤 누적 = 이웃 차 중심, 모든 점 격자 누적 = 물체가 있는 곳
         - 카메라: LineMap.add (영상, odom, 이웃 차 상자 = 로봇 기준, 로봇 진행 방향과 나란하다고 봄) -> 지도 선
-        - fuse (지도 선, 이웃 차 중심, odom) -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
+        - fuse (지도 선, 이웃 차 중심, odom, 물체가 있는 곳) -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정 (밀려가는 창, 장마다 흔들림을 평균으로 줄임)
       STOP: 정지, settle 초 뒤 그 confirm_k 개의 중심·방향 평균을 goal 로 한 번 발행 -> DONE. max_dist 를 가도 못 찾으면 FAIL (정지)
       칸 side 는 주차 노드 slot_side 와 같아야 함 (다르면 경고). 시뮬 = image_topic camera/image_raw, compressed false, camera_file ''
       slot_length = 표준 칸 길이 (주차 노드 length 와 같게). min_scans = 영상을 쓰기 전 처리할 스캔 수 (이웃 차를 지우려면 필요)
+      칸 안에 라이다 점이 쌓이면 (occupancy.LidarView, 모양 무관) 그 칸은 찬 칸 -> 후보에서 빠지고 계속 직진해 다음 칸을 찾음
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node --ros-args -p use_sim_time:=true
       ros2 service call /slot_search/start std_srvs/srv/Trigger
 """
@@ -45,8 +46,7 @@ from tf2_ros import TransformListener                                           
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.obstacles import body_half                         # 차체 치수
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 원통·차체 파라미터
-from pinky_wall_parking_maneuver.obstacles import PuckTrack                         # 원통 누적
-from pinky_wall_parking_maneuver.obstacles import split_scan                        # 원통 찾기
+from pinky_wall_parking_maneuver.occupancy import LidarView                         # 원통 + 물체 있는 곳 누적
 from pinky_wall_parking_maneuver.ros_helpers import compose                         # 자세 곱
 from pinky_wall_parking_maneuver.ros_helpers import scan_points                     # 스캔 -> 점
 from pinky_wall_parking_maneuver.ros_helpers import spin                            # Ctrl+C, launch 종료 처리 spin
@@ -106,7 +106,7 @@ class SlotSearchNode(Node):
         if self.odom is None or self.phase == "CRUISE":
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
-        self.start, self.track, self.hits, self.scans = self.odom, PuckTrack(self.op), [], 0
+        self.start, self.track, self.hits, self.scans = self.odom, LidarView(self.op), [], 0
         self.map = LineMap.with_camera(self.p["camera_file"])                       # 칸 선 지도 (카메라 파일)
         self.set_phase("CRUISE")
         response.success, response.message = True, "started"
@@ -123,7 +123,7 @@ class SlotSearchNode(Node):
             return
         sensor = compose(self.odom, self.lidar)
         pts = scan_points(msg, sensor, REAL_NEAR if self.p["near_correction"] else None)
-        self.track.update(split_scan(pts, sensor[:2], self.op)[0])
+        self.track.update(pts, sensor[:2])
         self.scans += 1
 
     def on_image(self, msg):
@@ -140,7 +140,7 @@ class SlotSearchNode(Node):
         boxes = [(*local(odom, c), 0.0, hl, hw) for c in cars]                      # 로봇 기준 상자 (방향 = 진행 방향)
         self.map.add(rgb, odom, boxes)
         lines, diag = self.map.lines(), {}
-        self.check(fuse(lines, cars, odom, self.fp, diag=diag), len(lines), cars, diag)
+        self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied()), len(lines), cars, diag)
 
     def check(self, cands, n_lines, cars, diag):
         best = cands[0] if cands else None

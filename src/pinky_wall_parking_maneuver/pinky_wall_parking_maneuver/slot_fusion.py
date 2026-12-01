@@ -14,10 +14,14 @@
       - 카메라 후보와 라이다 빈 공간 후보가 같은 칸이면 중심 차이 agree 안일 때만 카메라 (check cam+lidar),
         다르면 라이다 (lidar(cam mismatch)). 한쪽만 있으면 cam only / lidar only. 임시 규칙: 실제 차는 칸 가운데에
         서 있지 않을 수 있어 라이다만으로는 칸 경계가 틀릴 수 있음 -> 카메라 나눔 선 정확도를 높인 뒤 다시 정함
+      - occ (라이다로 물체가 있다고 본 점, 지도 좌표) 를 넘기면: 칸 사각형 안쪽 (선에서 occ_margin 안쪽) 에 그 점이
+        있는 후보는 뺌 (모양과 관계없이 찬 칸). 칸 위치는 카메라가 정하고 라이다는 "칸 안에 물체 없음" 만 확인:
+        남은 카메라 후보는 모두 cam+lidar, 카메라 후보와 겹치지 않는 라이다 빈 공간 후보는 lidar only
+        (이웃이 핑키가 아니어도 되고, 원통 위치 오차가 칸 위치에 들어가지 않음)
       - 후보 순서: check (cam+lidar > cam only > lidar) -> 카메라로 본 앞뒤 변 수 -> 로봇에서 가까운 것
       결과 FusedSlot: 중심, 방향 (로봇 진행 방향 쪽), 길이, 폭, side (+1 = 칸이 진행 방향 오른쪽), 변별 출처 + check
       diag (dict) 를 넘기면 reason 을 채움: ok / no lane line (나란한 선 수, 가장 긴 길이) / no raw cands (나눔 선 수,
-      칸 띠 안 차 수) / outside lane, car overlap (처음 후보 수, 보인 구간 안 후보 수). 차선 쪽 선을 고른 뒤의 이유에는
+      칸 띠 안 차 수) / outside lane, car overlap, occupied (처음 후보 수, 보인 구간 안 후보 수). 차선 쪽 선을 고른 뒤의 이유에는
       그 선의 보인 길이 lane_len (m), 로봇 진행 방향과의 각도 lane_deg, 양 끝점 lane_p (지도 mm),
       이웃 차마다 칸 띠 안 위치 car_t (mm, 0 ~ 폭 = 띠 안)
 실행: 라이브러리 (runs/fusion_eval.py, 주차 노드 탐색 모드에서 호출 예정)
@@ -44,6 +48,7 @@ class FusionParams:
     agree:  float = 0.010                                                           # 카메라 칸과 라이다 칸 중심 일치 허용 (m)
     lane_deg: float = 15.0                                                          # 차선 쪽 선 = 로봇 진행 방향과 이 각도 안
     lane_merge: float = 0.010                                                       # 기준 선과 이 안의 나란한 조각 = 같은 차선 쪽 선
+    occ_margin: float = 0.010                                                       # 칸 안쪽 여유 (m, 선 위·이웃 물체 가장자리는 봐줌)
 
 
 @dataclass
@@ -107,10 +112,11 @@ def why(diag, reason, **counts):
         diag.update(reason=reason, **counts)
 
 
-def fuse(lines, cars, robot, fp=None, diag=None):
+def fuse(lines, cars, robot, fp=None, diag=None, occ=None):
     """Return FusedSlot candidates (best first) from map lines, neighbor car centers and robot pose (x, y, yaw).
 
     If diag (dict) is given, it is filled with the reason for the result (see the module docstring).
+    occ: points (Nx2, map) where the lidar saw something; None = old rule (camera slot must agree with the car gap).
     """
     fp = fp or FusionParams()
     fr = frame(lines, robot, fp)
@@ -146,11 +152,22 @@ def fuse(lines, cars, robot, fp=None, diag=None):
     in_lane = [q for q in cands if lane[0] - fp.tol_l <= q[0] and q[1] <= lane[1] + fp.tol_l]
     ok = [q for q in in_lane
           if not any(q[0] - fp.car_hl + fp.overlap < c < q[1] + fp.car_hl - fp.overlap for c in car_s)]
-    if not ok:
-        why(diag, "car overlap" if in_lane else "outside lane", raw=len(cands), in_lane=len(in_lane), **info)
+    free = ok
+    if occ is not None and len(occ):                                                # 칸 안쪽에 라이다 점 = 찬 칸
+        m, os_, ot = fp.occ_margin, np.asarray(occ) @ e, np.asarray(occ) @ n - t0
+        band = os_[(ot > m) & (ot < width - m)]
+        free = [q for q in ok if not np.any((band > q[0] + m) & (band < q[1] - m))]
+    if not free:
+        reason = "occupied" if ok else "car overlap" if in_lane else "outside lane"
+        why(diag, reason, raw=len(cands), in_lane=len(in_lane), **info)
         return []
+    ok = free
     cam = sorted((q for q in ok if q[2] != "lidar"), key=lambda q: -((q[2] == "cam") + (q[3] == "cam")))
     picked, used = [], set()                                                        # (후보, check)
+    if occ is not None:                                                             # 카메라 = 위치, 라이다 = 빈 칸 확인
+        gaps = [q for q in ok if q[2] == "lidar" and all(abs(sum(c[:2]) - sum(q[:2])) >= fp.length for c in cam)]
+        picked, ok = [(c, "cam+lidar") for c in cam] + [(q, "lidar only") for q in gaps], []
+        used = set(range(len(cam)))
     for q in (q for q in ok if q[2] == "lidar"):
         mid = (q[0] + q[1]) / 2
         same = [k for k, c in enumerate(cam) if abs((c[0] + c[1]) / 2 - mid) < fp.length / 2]
