@@ -5,9 +5,12 @@
         차선 쪽 선 (-0.14) 과 연석 선 (-0.26) 을 거리 3 mm, 각도 1 deg 안으로 찾음
       - 색 방식 (mode color, 이전) 은 흰 바닥 + 파란 선만 찾고 검은 / 흰 선은 하나도 못 찾음
       - 바닥의 검은 사각형 110 x 120 mm (핑키 차체 정도의 넓은 덩어리, 시야 안) 는 필터 폭 (30 mm) 보다 넓어 선이 아님.
-      - polarity auto: 밝은 바닥 = dark, 어두운 바닥 = bright
+      - polarity auto: 긴 띠가 많은 쪽. 밝게 찍힌 검은 판 (회색조 166) + 흰 선, 어둡게 찍힌 흰 판 (120) + 검은 선도 찾음
+        (바닥 밝기 128 기준이면 둘 다 반대 극성을 골라 못 찾음). polarity bright / both / dark 고정도 확인
       - 검은 판 + 흰 선에서 판 밖 (연석 선 바깥) 이 밝은 방 바닥이고 로봇이 칸 쪽으로 45 deg 돌아 시야 대부분이
-        판 밖이어도 극성은 로봇 앞 주행 경로 기준이라 bright 로 유지, 흰 선을 찾음
+        판 밖이어도 흰 선을 찾음
+      - 선 대비 최소 = 바닥 잡음의 배수: 잡음 (표준편차 2) 을 넣은 바닥의 대비 30 선을 찾고 (이전 고정 40 은 못 찾음),
+        선이 없으면 아무것도 없음
       - 같은 판 (가장자리 -0.32) 을 직진 / 칸 쪽 10, 20 deg / 옆 -40 mm 자세로 봐도 판 가장자리는 선이 아님
         (시야에 잘린 판 밖 쐐기 끝, 비스듬한 가장자리의 계단 칸). step 0 (이전) 이면 10 deg 에서 가장자리가 잡힘
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_vision/test/test_line_extract.py
@@ -17,7 +20,6 @@
 import math                                                                         # 각도
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
-import cv2                                                                          # 회색조
 import numpy as np                                                                  # 배열
 import test_line_slot                                                               # 장면 선 (바꿔 그리기)
 from test_line_slot import CAM                                                      # 카메라 모델 (같은 폴더)
@@ -26,9 +28,6 @@ from test_line_slot import render                                               
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_vision.line_extract import detect                           # 시험 대상
 from pinky_wall_parking_vision.line_extract import ExtractParams                    # 대비 / 색
-from pinky_wall_parking_vision.line_extract import polarity_of                      # 극성
-from pinky_wall_parking_vision.line_slot import LineParams                          # 검출 파라미터
-from pinky_wall_parking_vision.line_slot import top_view                            # 역투영
 
 POSE = (0.1, 0.0, 0.0)                                                              # 차선을 따라, 칸 옆 200 mm
 BLUE, BLACK, WHITE = (26.0, 77.0, 204.0), (25.0, 25.0, 25.0), (235.0, 235.0, 235.0)
@@ -65,10 +64,26 @@ def test_wide_blob_is_not_a_line(monkeypatch):
     assert lines == [] and not top.any()
 
 
-def test_auto_polarity():
-    xp = ExtractParams()
-    assert polarity_of(235, xp) == "dark" and polarity_of(25, xp) == "bright"
-    assert polarity_of(235, ExtractParams(polarity="both")) == "both"
+def test_fixed_polarity():
+    rgb = render(POSE, line=np.array(WHITE), floor=np.array(BLACK))                 # 검은 바닥 + 흰 선
+    assert lane_and_curb(detect(rgb, xp=ExtractParams(polarity="bright"))[1])
+    assert lane_and_curb(detect(rgb, xp=ExtractParams(polarity="both"))[1])
+    assert detect(rgb, xp=ExtractParams(polarity="dark"))[1] == []                  # 어두운 선만 찾으면 없음
+
+
+def test_polarity_from_lines_not_floor_brightness():
+    for line, floor in ((245.0, 166.0), (25.0, 120.0)):                             # 실물 검은 판 반사, 그늘진 흰 판
+        rgb = render(POSE, line=np.full(3, line), floor=np.full(3, floor))
+        assert lane_and_curb(detect(rgb)[1]), (line, floor)
+
+
+def test_low_contrast_line_above_floor_noise():
+    rng = np.random.default_rng(0)
+    for line in (140.0, 110.0):                                                     # 바닥 110: 대비 30 선 / 선 없음
+        rgb = render(POSE, line=np.full(3, line), floor=np.full(3, 110.0))
+        rgb = np.clip(rgb + rng.normal(0.0, 2.0, rgb.shape[:2])[..., None], 0, 255).astype(np.uint8)
+        lines = detect(rgb)[1]
+        assert lane_and_curb(lines) if line > 110.0 else lines == [], line
 
 
 def off_board(rgb, pose, edge, bright=200):
@@ -92,14 +107,10 @@ def board_ys(lines, pose):
     return ys
 
 
-def test_polarity_from_robot_path():
+def test_polarity_with_bright_room_floor():
     pose = (0.3, -0.05, -math.radians(45))                                          # 칸 쪽으로 돈 자세
     rgb = off_board(render(pose, line=np.array(WHITE), floor=np.array(BLACK)), pose, -0.28)
-    gray = top_view(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), CAM, LineParams())
-    seen = top_view(np.full((480, 640), 255, np.uint8), CAM, LineParams()) > 0
-    xp = ExtractParams()
-    assert polarity_of(float(np.median(gray[seen])), xp) == "dark"                  # 시야 전체 중간값이면 뒤집힘
-    ys = board_ys(detect(rgb, xp=xp)[1], pose)
+    ys = board_ys(detect(rgb)[1], pose)
     for want in (-0.14, -0.26):                                                     # 흰 차선 쪽 선, 연석 선
         assert min((abs(y - want) for y in ys), default=1.0) < 0.003, (want, ys)
 
