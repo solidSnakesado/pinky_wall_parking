@@ -8,11 +8,11 @@
      -> slot_parallel/goal -> 2 가 바로 주차. 카메라 켬 (camera true, physics_config 비우면 mujoco_real_camera.yaml).
      2 의 slot_x / slot_y 는 이때 평가 (eval) 의 정답 칸으로만 쓰임
 - 모두 use_sim_time (시뮬 /clock). 칸 위치 = 장면의 가운데 칸 (장면 좌표 (slot_x, slot_y), 0 deg, 차선 = 칸 왼쪽)
-- 계획 범위 (bounds) = 장면 YAML 의 board (판 x, y 범위), 없으면 (-0.40, 1.40) x (-0.32, 0.50)
+- 칸 밖 계획 범위 = 주차 노드가 칸 기준으로 정함 (slot_parallel.plan_area, 판 크기 안 씀)
 - start_y: 로봇 출발 y (장면 좌표, 비우면 0 = 장면 YAML 의 start). 노드에는 출발 (odom 원점) 기준으로 바꿔
-  slot_y - start_y, bounds y - start_y 를 넘김 (두 라인 장면 모두 YAML start = 원점)
+  slot_y - start_y 를 넘김 (두 라인 장면 모두 YAML start = 원점)
 - start_yaw: 로봇 출발 방향 (deg, 장면 좌표, + = 왼쪽, 비우면 0). 노드에는 출발 기준 칸 자세 (위치를 -start_yaw 회전,
-  slot_yaw_deg = -start_yaw) 와 돌아간 판을 감싸는 축 나란한 사각형 (bounds, 모서리 쪽은 실제 판보다 넓음) 을 넘김
+  slot_yaw_deg = -start_yaw) 를 넘김
 인자: scene (config 파일 이름), slot_length, style (multi / video), entry_gear (-1 후진 / +1 전진 진입), slot_x, slot_y,
       start_y, start_yaw, keep_lines (true = 칸 선 넘지 않기), use_gpu, viewer, camera, physics_config,
       lidar_model (ideal = /scan 그대로 / real_c1 = 실물 특성 /scan_real + 노드 laser yaw -2.2°, 근거리 보정),
@@ -50,7 +50,6 @@ from launch.actions import OpaqueFunction                                       
 from launch.launch_description_sources import PythonLaunchDescriptionSource         # .launch.py 읽기
 from launch.substitutions import LaunchConfiguration                                # 인자 값 읽기
 from launch_ros.actions import Node                                                 # 노드 실행
-import yaml                                                                         # 장면 판 범위
 
 SIM_ARGS  = [("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
              ("physics_config", ""), ("lidar_model", "ideal")]                      # 시뮬로 넘기는 인자
@@ -76,9 +75,6 @@ def setup(context):
     def to_start(x, y):                                                             # 장면 좌표 -> 출발 (odom) 기준
         return c * x + s * (y - dy), -s * x + c * (y - dy)
     sx, sy    = to_start(float(arg["slot_x"]), float(arg["slot_y"]))
-    scene     = yaml.safe_load(open(os.path.join(sim_share, "config", arg["scene"])))
-    bx, by    = (scene.get("board") or {}).get("x", (-0.40, 1.40)), (scene.get("board") or {}).get("y", (-0.32, 0.50))
-    board     = [to_start(x, y) for x in bx for y in by]                            # 판 네 모서리
     sim_args  = {"scene": os.path.join(sim_share, "config", arg["scene"]), "start_y": arg["start_y"],
                  "start_yaw": arg["start_yaw"],
                  **{n: LaunchConfiguration(n) for n, _ in SIM_ARGS}}
@@ -91,8 +87,6 @@ def setup(context):
                  "style": arg["style"], "entry_gear": int(arg["entry_gear"]),
                  "keep_lines": arg["keep_lines"].lower() == "true",
                  "laser_yaw_offset_deg": yaw_off, "near_correction": near,
-                 "bounds": [min(p[0] for p in board), max(p[0] for p in board),     # 판 범위 -> 출발 기준
-                            min(p[1] for p in board), max(p[1] for p in board)],
                  **({"tol_x": float(arg["tol_x"])} if arg["tol_x"] else {}),
                  **({"line_margin": float(arg["line_margin"])} if arg["line_margin"] else {})}  # 비우면 SlotParams 기본
     ev = [Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_eval", name="slot_parallel_eval",
