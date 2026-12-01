@@ -1,6 +1,7 @@
 """src/pinky_wall_parking_maneuver/pinky_wall_parking_maneuver/ros_helpers.py - 노드 공용 작은 도구 (자세 곱, 스캔 점, 경로 메시지)
 
-역할: 주차 노드들이 함께 쓰는 변환. 자세 a o b, LaserScan -> odom 점, 기어 목록 -> nav_msgs/Path, 속도 명령,
+역할: 주차 노드들이 함께 쓰는 변환. 자세 a o b 와 그 역, 메시지 시각의 odom (기록 보간), LaserScan -> odom 점,
+      기어 목록 -> nav_msgs/Path, 속도 명령,
       Ctrl+C 를 놓치지 않는 spin (시뮬 시간이 멈춰도 period 마다 깨어남, 무시된 SIGINT 복구).
 실행: 라이브러리 (slot_parallel_node 에서 호출).
 """
@@ -22,6 +23,28 @@ def compose(a, b):
     """Return pose a o b, each (x, y, yaw)."""
     c, s = math.cos(a[2]), math.sin(a[2])                                           # a 방향
     return a[0] + c * b[0] - s * b[1], a[1] + s * b[0] + c * b[1], a[2] + b[2]
+
+
+def relative(a, b):
+    """Return pose b (x, y, yaw) seen from pose a: the inverse of compose, so a o result = b."""
+    dx, dy, c, s = b[0] - a[0], b[1] - a[1], math.cos(a[2]), math.sin(a[2])
+    return (c * dx + s * dy, -s * dx + c * dy, b[2] - a[2])
+
+
+def stamp(msg):
+    """Return the header time of msg in seconds."""
+    return msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+
+
+def pose_at(hist, t, latest):
+    """Return the pose (x, y, yaw) at time t from hist rows (time, x, y, yaw), latest if t is before the history.
+
+    A sensor message arrives late (camera over Wi-Fi: seconds), so its pose is the one at its own time stamp.
+    """
+    h = np.array(hist, dtype=float).reshape(-1, 4)
+    if len(h) < 2 or t < h[0, 0]:                                                   # 기록 없음 / 기록보다 오래됨
+        return latest
+    return tuple(float(np.interp(t, h[:, 0], col)) for col in (h[:, 1], h[:, 2], np.unwrap(h[:, 3])))
 
 
 def scan_points(msg, sensor, near=None):

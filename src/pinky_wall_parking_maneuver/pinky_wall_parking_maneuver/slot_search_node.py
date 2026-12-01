@@ -5,19 +5,21 @@
 - 구독 : 영상 (image_topic, Image 또는 compressed = true 면 CompressedImage, reliable depth 1), odom, scan, tf
 - 발행 : cmd_vel, slot_parallel/goal (PoseStamped, odom, 칸 중심·방향), slot_search/state (String). 서비스: slot_search/start
 방법: CRUISE: 출발 방향 유지 (w = -k_yaw x 방향 오차) 로 cruise_v 직진, 영상은 image_period 마다 한 장
-        - 라이다: 스캔 -> odom 점 -> LidarView: 원통 원 맞춤 누적 = 이웃 차 중심, 모든 점 격자 누적 = 물체가 있는 곳
-        - 카메라: LineMap.add (영상, odom, 이웃 차 상자 = 로봇 기준, 로봇 진행 방향과 나란하다고 봄) -> 지도 선
-        - fuse (지도 선, 이웃 차 중심, odom, 물체가 있는 곳) -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
+        - 자세: 출발 기준 (출발 = 원점, 진행 = +x. 실물 odom 은 누적되어 그대로 쓰면 선 지도 범위 밖), goal 만 odom.
+          영상·스캔은 찍힌 시각 (header stamp) 의 odom (기록 약 20 s 보간): 영상이 늦게 오면 구분선이 지도에서 흩어짐
+        - 라이다: 스캔 -> 출발 기준 점 -> LidarView: 원통 원 맞춤 누적 = 이웃 차 중심, 모든 점 격자 누적 = 물체가 있는 곳
+        - 카메라: LineMap.add (영상, 자세, 이웃 차 상자 = 로봇 기준, 로봇 진행 방향과 나란하다고 봄) -> 지도 선
+        - fuse (지도 선, 이웃 차 중심, 자세, 물체가 있는 곳) -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정 (밀려가는 창, 장마다 흔들림을 평균으로 줄임)
       STOP: 정지, settle 초 뒤 그 confirm_k 개의 중심·방향 평균을 goal 로 한 번 발행 -> DONE. max_dist 를 가도 못 찾으면 FAIL (정지)
       칸 side 는 주차 노드 slot_side 와 같아야 함 (다르면 경고). 시뮬 = image_topic camera/image_raw, compressed false, camera_file ''
       slot_length = 표준 칸 길이 (주차 노드 length 와 같게). min_scans = 영상을 쓰기 전 처리할 스캔 수 (이웃 차를 지우려면 필요)
       칸 안에 라이다 점이 쌓이면 (occupancy.LidarView, 모양 무관) 그 칸은 찬 칸 -> 후보에서 빠지고 계속 직진해 다음 칸을 찾음
-실행: ros2 run pinky_wall_parking_maneuver slot_search_node --ros-args -p use_sim_time:=true
-      ros2 service call /slot_search/start std_srvs/srv/Trigger
+실행: ros2 run pinky_wall_parking_maneuver slot_search_node 뒤 ros2 service call /slot_search/start std_srvs/srv/Trigger
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
+from collections import deque                                                       # odom 기록
 import math                                                                         # 각도
 
 # --- ROS 2, 외부 라이브러리 -------------------------------------------------------
@@ -48,18 +50,15 @@ from pinky_wall_parking_maneuver.obstacles import body_half                     
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 원통·차체 파라미터
 from pinky_wall_parking_maneuver.occupancy import LidarView                         # 원통 + 물체 있는 곳 누적
 from pinky_wall_parking_maneuver.ros_helpers import compose                         # 자세 곱
+from pinky_wall_parking_maneuver.ros_helpers import pose_at                         # 찍힌 시각의 odom
+from pinky_wall_parking_maneuver.ros_helpers import relative                        # 출발 기준 자세
 from pinky_wall_parking_maneuver.ros_helpers import scan_points                     # 스캔 -> 점
 from pinky_wall_parking_maneuver.ros_helpers import spin                            # Ctrl+C, launch 종료 처리 spin
+from pinky_wall_parking_maneuver.ros_helpers import stamp                           # 메시지 시각
 from pinky_wall_parking_maneuver.ros_helpers import twist                           # 속도 메시지
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 칸 융합
 from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
 from pinky_wall_parking_maneuver.t_parking_node import yaw_of                       # 쿼터니언 -> yaw
-
-
-def local(pose, pt):
-    """Point pt (odom) in the robot frame at pose."""
-    dx, dy, c, s = pt[0] - pose[0], pt[1] - pose[1], math.cos(pose[2]), math.sin(pose[2])
-    return c * dx + s * dy, -s * dx + c * dy
 
 
 class SlotSearchNode(Node):
@@ -74,21 +73,20 @@ class SlotSearchNode(Node):
         self.op, self.fp, self.bridge = ObsParams(), FusionParams(length=p["slot_length"]), CvBridge()
         self.phase, self.odom, self.lidar, self.start = "IDLE", None, None, None    # 상태, odom, 라이다 tf, 출발
         self.map, self.track, self.hits, self.img_t = None, None, [], -1e9          # 지도, 원통, 연속 후보, 영상 시각
-        self.dbg_t, self.scans = -1e9, 0                                            # 진단 로그 시각, 처리한 스캔 수
-        self.buf = Buffer()
+        self.dbg_t, self.scans, self.hist = -1e9, 0, deque(maxlen=600)              # 진단 로그 시각, 스캔 수, odom 기록
+        self.buf = Buffer()                                                         # tf (라이다 장착 위치)
         self.tfl = TransformListener(self.buf, self)
         self.cmd_pub   = self.create_publisher(Twist, "cmd_vel", 10)
         self.goal_pub  = self.create_publisher(PoseStamped, "slot_parallel/goal", 10)
         self.state_pub = self.create_publisher(String, "slot_search/state", 10)
         self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.create_subscription(LaserScan, "scan", self.on_scan, qos_profile_sensor_data)
-        img_type = CompressedImage if p["compressed"] else Image
-        img_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)       # 큰 영상은 best-effort 면 거의 다 잃음
-        self.create_subscription(img_type, p["image_topic"], self.on_image, img_qos)
+        self.create_subscription(CompressedImage if p["compressed"] else Image, p["image_topic"], self.on_image,
+                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))  # best-effort 는 거의 잃음
         self.create_service(Trigger, "slot_search/start", self.on_start)
         self.create_timer(0.05, self.on_timer)                                      # 20 Hz
-        self.get_logger().info(f"slot_search ready: image {p['image_topic']} (compressed {p['compressed']}), "
-                               f"cruise {p['cruise_v']} m/s, max {p['max_dist']} m, need {p['need']}, "
+        self.get_logger().info(f"slot_search ready: image {p['image_topic']} (compressed {p['compressed']}), cruise "
+                               f"{p['cruise_v']} m/s, max {p['max_dist']} m, need {p['need']}, "
                                f"confirm {p['confirm_k']} x {p['confirm_tol'] * 1000:.0f} mm")
 
     def now(self):
@@ -101,6 +99,7 @@ class SlotSearchNode(Node):
 
     def on_odom(self, msg):
         self.odom = (msg.pose.pose.position.x, msg.pose.pose.position.y, yaw_of(msg.pose.pose.orientation))
+        self.hist.append((stamp(msg), *self.odom))                                  # 약 20 s (30 Hz)
 
     def on_start(self, request, response):
         if self.odom is None or self.phase == "CRUISE":
@@ -121,23 +120,22 @@ class SlotSearchNode(Node):
                           yaw_of(t.rotation) + math.radians(self.p["laser_yaw_offset_deg"]))
         if self.lidar is None:
             return
-        sensor = compose(self.odom, self.lidar)
-        pts = scan_points(msg, sensor, REAL_NEAR if self.p["near_correction"] else None)
-        self.track.update(pts, sensor[:2])
+        sensor = compose(relative(self.start, pose_at(self.hist, stamp(msg), self.odom)), self.lidar)
+        self.track.update(scan_points(msg, sensor, REAL_NEAR if self.p["near_correction"] else None), sensor[:2])
         self.scans += 1
 
     def on_image(self, msg):
         if (self.phase != "CRUISE" or self.odom is None or self.scans < self.p["min_scans"]
                 or self.now() - self.img_t < self.p["image_period"]):
             return
-        self.img_t, odom = self.now(), self.odom
+        self.img_t, odom = self.now(), relative(self.start, pose_at(self.hist, stamp(msg), self.odom))
         try:
             rgb = (self.bridge.compressed_imgmsg_to_cv2(msg, "rgb8") if self.p["compressed"]
                    else self.bridge.imgmsg_to_cv2(msg, "rgb8"))
         except CvBridgeError as exc:                                                # 한 장 오류로 멈추지 않게
             return self.get_logger().warn(f"image: {exc}")
-        (hl, hw, _), cars = body_half(self.op), self.track.pucks()                  # 차체 반치수, 이웃 차 중심 (odom)
-        boxes = [(*local(odom, c), 0.0, hl, hw) for c in cars]                      # 로봇 기준 상자 (방향 = 진행 방향)
+        (hl, hw, _), cars = body_half(self.op), self.track.pucks()                  # 차체 반치수, 이웃 차 중심 (출발 기준)
+        boxes = [(*relative(odom, (*c, 0.0))[:2], 0.0, hl, hw) for c in cars]       # 로봇 기준 상자 (방향 = 진행 방향)
         self.map.add(rgb, odom, boxes)
         lines, diag = self.map.lines(), {}
         self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied()), len(lines), cars, diag)
@@ -180,13 +178,15 @@ class SlotSearchNode(Node):
         side = h[-1].side
         if side != self.p["slot_side"]:
             self.get_logger().warn(f"slot side {side} != slot_side {self.p['slot_side']} (parking node)")
+        rel, (cx, cy, yaw) = (cx, cy), compose(self.start, (cx, cy, yaw))           # 출발 기준 -> odom
         msg = PoseStamped()
         msg.header.frame_id, msg.header.stamp = "odom", self.get_clock().now().to_msg()
         msg.pose.position.x, msg.pose.position.y = cx, cy
         msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         self.goal_pub.publish(msg)
         self.get_logger().info(f"goal slot ({cx:.3f}, {cy:.3f}, {math.degrees(yaw):.1f} deg, side {side}), "
-                               f"length {h[-1].length:.3f}, width {h[-1].width:.3f}, {h[-1].src}")
+                               f"from start ({rel[0]:.3f}, {rel[1]:.3f}), length {h[-1].length:.3f}, "
+                               f"width {h[-1].width:.3f}, {h[-1].src}")
         self.set_phase("DONE")
 
 
