@@ -8,7 +8,9 @@
         style "video" = 같은 기어 안에서 조향을 바꿀 수 있고 기어 전환 <= max_changes (실제 차 영상: 후진 S 자 + 짧은 전진).
       정렬: 지금 자세 -> 주차 허용 범위. 움직임 길이에 방향을 0 으로 만드는 길이 (|yaw| x R) 를 더함 (마무리 정렬 왕복).
       실제 차량 조건: 칸 방향과의 각도 <= max_yaw (45 deg, 운전 교본 진입 각도).
-      칸 좌표: 원점 = 칸 중심, x = 칸 길이 방향, +y = 차선 쪽, -y 끝 = 연석 선 (curb_margin 안쪽까지만). 충돌 = 스칼라 SAT, ds 마다.
+      칸 좌표: 원점 = 칸 중심, x = 칸 길이 방향, +y = 차선 쪽, -y 끝 = 연석 선 (curb_margin 안쪽까지만).
+      충돌 = SAT, ds 마다. 한 노드의 움직임 (조향 3 가지) 자세 전부를 배열로 한 번에 검사 (strokes, hits):
+        자세를 차례로 더해 만들어 하나씩 계산한 것과 같은 값, 계획 시간 약 1/3.
 실행: 라이브러리 (칸 Slot, 파라미터 SlotParams 는 slot_parallel 에 있음).
 """
 
@@ -16,6 +18,9 @@
 from collections import deque                                                       # 너비 우선 큐
 import math                                                                         # 삼각 함수
 import time                                                                         # 시간 제한
+
+# --- 외부 라이브러리 ---------------------------------------------------------------
+import numpy as np                                                                  # 자세·상자 배열
 
 
 def sat_hit(r, b):
@@ -49,6 +54,9 @@ class InSlot:
             boxes += [(sx - math.copysign(lm / 2, sx), 0.0, 1.0, 0.0, sp.length / 2 + lm / 2, sp.width / 2)
                       for sx in (-sp.length, sp.length)]
         self.boxes, self.top = boxes, top + m                                       # 장애물, 이 위면 빠져나옴
+        self.bx, self.n = np.array(boxes).T[:, None, :], 0                          # 상자 배열 (6, 1, M), 움직임 점 수
+        while self.n * sp.ds < sp.reach:                                            # 한 번 움직임 최대 점 수
+            self.n += 1
 
     def body(self, p):
         """Return the body box (cx, cy, cos, sin, hl, hw) at slot pose p."""
@@ -59,39 +67,52 @@ class InSlot:
         """Return True if the pose breaks the angle limit or the body overlaps a neighbor or the curb."""
         return abs(p[2]) > self.sp.max_yaw or any(sat_hit(self.body(p), b) for b in self.boxes)
 
-    def out(self, p):
-        """Return True if the whole body is beyond the neighbors on the lane side."""
-        r = self.body(p)
-        return r[1] - r[4] * abs(r[3]) - r[5] * abs(r[2]) > self.top
-
     def deep(self, p):
         """Return True if the body center at p is inside the slot band (below the neighbors, within the length)."""
         r = self.body(p)                                                            # 내 차체
         return r[1] < self.top and abs(r[0]) < self.sp.length / 2
 
-    def stroke(self, p, d, k):
-        """Return slot poses every ds along one move (gear d, curvature k) until a hit."""
-        out, (x, y, th), ds = [], p, self.sp.ds                                     # 결과, 자세, 간격
-        while len(out) * ds < self.sp.reach:
-            t2 = th + d * k * ds                                                    # 다음 방향
-            if k == 0:
-                nx, ny = x + d * ds * math.cos(th), y + d * ds * math.sin(th)
-            else:
-                nx, ny = x + (math.sin(t2) - math.sin(th)) / k, y - (math.cos(t2) - math.cos(th)) / k
-            if self.hit((nx, ny, t2)):
-                break
-            x, y, th = nx, ny, t2
-            out.append((x, y, th))
+    def hits(self, cx, cy, c, s, th):
+        """Return a bool array: the pose breaks the angle limit or the body overlaps a box (array SAT)."""
+        cx, cy, c, s = cx[:, None], cy[:, None], c[:, None], s[:, None]             # 차체 중심·방향 (N, 1)
+        bx, by, bc, bs, bl, bw = self.bx                                            # 상자 (1, M)
+        dx, dy, hl, hw = bx - cx, by - cy, self.hl, self.op.body_w                  # 중심 차, 차체 반치수
+        cc, cs = np.abs(c * bc + s * bs), np.abs(c * bs - s * bc)                   # 상대 각 |cos|, |sin|
+        sep = ((np.abs(dx * c + dy * s) > hl + bl * cc + bw * cs)                   # 분리 축: 차체 길이 방향
+               | (np.abs(dy * c - dx * s) > hw + bl * cs + bw * cc)                 # 차체 폭 방향
+               | (np.abs(dx * bc + dy * bs) > hl * cc + hw * cs + bl)               # 상자 길이 방향
+               | (np.abs(dy * bc - dx * bs) > hl * cs + hw * cc + bw))              # 상자 폭 방향
+        return (np.abs(th) > self.sp.max_yaw) | ~sep.all(axis=1)
+
+    def strokes(self, p, d, ks):
+        """Return [(poses, first out index or None), ...]: one move per curvature in ks (gear d), every ds to a hit."""
+        ds, kv, one = self.sp.ds, np.array(ks)[:, None], np.ones((len(ks), 1))      # 간격, 곡률 (K, 1)
+        dth = np.repeat(d * kv * ds, self.n, axis=1)                                # 점마다 방향 변화
+        th = np.cumsum(np.hstack((p[2] * one, dth)), axis=1)                        # 방향 (차례로 더함)
+        sn, cs, kz = np.sin(th), np.cos(th), np.where(kv == 0, 1.0, kv)             # 직진 행은 나눗셈 피함
+        ix = np.where(kv == 0, d * ds * cs[:, :-1], (sn[:, 1:] - sn[:, :-1]) / kz)
+        iy = np.where(kv == 0, d * ds * sn[:, :-1], (cs[:, :-1] - cs[:, 1:]) / kz)
+        x = np.cumsum(np.hstack((p[0] * one, ix)), axis=1)[:, 1:]                   # 자세 (K, n)
+        y = np.cumsum(np.hstack((p[1] * one, iy)), axis=1)[:, 1:]
+        th, c, s = th[:, 1:], cs[:, 1:], sn[:, 1:]
+        cx, cy = x + self.off * c, y + self.off * s                                 # 차체 중심
+        h = self.hits(*(v.ravel() for v in (cx, cy, c, s, th))).reshape(th.shape)
+        o = cy - self.hl * np.abs(s) - self.op.body_w * np.abs(c) > self.top        # 차체 전체가 이웃 위 (빠져나옴)
+        out = []                                                                    # 곡률별 (자세, 처음 빠져나온 점)
+        for i in range(len(ks)):
+            m = int(h[i].argmax()) if h[i].any() else self.n                        # 처음 닿는 점 앞까지
+            fo = int(o[i, :m].argmax()) if o[i, :m].any() else None
+            out.append((list(zip(x[i, :m].tolist(), y[i, :m].tolist(), th[i, :m].tolist())), fo))
         return out
 
     def search(self, start, done, timeout, max_nodes, extra=None, min_n=1):
-        """Breadth-first search from start until done(pts, d, k, node) gives an end index; moves or None.
+        """Breadth-first search from start until done(pts, fo, d, k, node) gives an end index; moves or None.
 
         Stops after max_nodes expanded nodes (same result on any PC) or the safety timeout (s).
         """
         k, sp, seen, video = 1.0 / self.sp.radius, self.sp, set(), self.sp.style == "video"
         q, t0 = deque([(start, 0, None, 0, self.deep(start))]), time.monotonic()    # (자세, 기어, 부모, 전환, 구간 시작 깊음)
-        self.nodes = 0                                                              # 펼친 노드 수 (진단, PC 와 무관)
+        self.nodes, ks = 0, (k, -k, 0.0)                                            # 펼친 노드 수 (진단, PC 와 무관), 조향
         while q and self.nodes < max_nodes and time.monotonic() - t0 < timeout:
             node = q.popleft()
             self.nodes += 1
@@ -100,13 +121,11 @@ class InSlot:
                 if (not video and d == node[1]) or (video and ch > sp.max_changes):
                     continue
                 deep0 = node[4] if d == node[1] else self.deep(node[0])             # 이 기어 구간 시작이 칸 안
-                for kk in (k, -k, 0.0):
-                    pts = self.stroke(node[0], d, kk)                               # 한 번 움직임
-                    i = done(pts, d, kk, (node[0], d, node[2], ch, deep0))
+                for kk, (pts, fo) in zip(ks, self.strokes(node[0], d, ks)):         # 한 번 움직임 (조향별)
+                    i = done(pts, fo, d, kk, (node[0], d, node[2], ch, deep0))
                     if i is not None:
                         return self.chain((pts[:i + 1], d, node))
-                    # 칸 밖으로 나간 점부터는 탐색하지 않음
-                    pts = pts[:next((i for i, z in enumerate(pts) if self.out(z)), len(pts))]
+                    pts = pts[:fo]                                                  # 칸 밖으로 나간 점부터는 탐색하지 않음
                     more = (len(pts) // 4,) if video else ()                        # video: 짧은 움직임도
                     more += tuple(extra(pts, d, kk, node[0])) if extra else ()      # 정렬: 방향 0 길이
                     for n in sorted(n for n in {len(pts), len(pts) // 2, *more} if n >= min_n):
@@ -130,9 +149,8 @@ class InSlot:
 
     def park(self):
         """Return park moves in world [(world poses, gear), ...] (reversed unpark), or None."""
-        def done(pts, d, k, node):
-            i = next((i for i, z in enumerate(pts) if self.out(z)), None)           # 처음 빠져나온 점
-            return i if i is not None and d == -self.sp.entry_gear and node[4] else None
+        def done(pts, fo, d, k, node):                                              # fo = 처음 빠져나온 점
+            return fo if fo is not None and d == -self.sp.entry_gear and node[4] else None
         if self.hit(self.goal):
             return None
         moves = self.search(self.goal, done, self.sp.timeout, self.sp.max_nodes)    # 출차
@@ -162,7 +180,7 @@ class InSlot:
             ns = [n0] if k != 0 and d * k * p[2] < 0 else []                        # 방향 0 길이
             return [n for n in ns + [m, m * 3 // 2, 2 * m] if m <= n <= len(pts)]   # + 최소 길이 배수
 
-        def done(pts, d, k, node):
+        def done(pts, fo, d, k, node):
             ns = lengths(pts, d, k, node[0]) + [len(pts), len(pts) // 2]            # 확인할 끝 점
             return next((n - 1 for n in ns if n >= m and self.aligned(pts[n - 1])), None)
         moves = self.search(start, done, self.sp.align_timeout, self.sp.align_max_nodes, lengths, m)  # 정렬
