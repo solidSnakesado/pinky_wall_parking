@@ -3,6 +3,7 @@
 역할: 한 노드의 움직임을 배열로 한 번에 계산하는 InSlot.strokes / hits 가, 자세를 하나씩 계산·검사하는 방식
       (아래 ref_stroke, InSlot.hit = 스칼라 SAT) 과 같은 점, 같은 끝, 같은 "처음 빠져나온 점" 을 내는지 확인한다.
       장면: 실물 240 mm 칸 (keep_lines, 이웃 없음), 230 mm 칸 (앞뒤 이웃 차, 한 대는 3 deg 틀어짐, 칸이 오른쪽).
+      주차 경로 (style multi) 의 마지막 움직임은 직진: 돌면서 끝나면 정지 위치 오차가 그대로 방향 오차가 됨.
 실행: cd ~/pinky_wall_parking/src/pinky_wall_parking_maneuver && python3 -m pytest -q test/test_slot_search.py
 """
 
@@ -82,3 +83,13 @@ def test_hits_match_scalar_sat(name):
     got  = ins.hits(x + ins.off * c, y + ins.off * s, c, s, th)
     ref  = [ins.hit(p) for p in zip(x.tolist(), y.tolist(), th.tolist())]
     assert got.tolist() == ref and 300 < sum(ref) < 2700                            # 닿는 / 안 닿는 자세가 모두 있음
+
+
+@pytest.mark.parametrize("name", ["real240", "nbs230"])
+def test_park_ends_with_a_straight_move(name):
+    ins   = scene(name)
+    moves = ins.park()
+    last  = np.array([ins.slot.to_slot(p) for p in moves[-1][0]])                   # 마지막 움직임 (칸 좌표)
+    assert len(last) >= 5 and np.allclose(last[:, 2], 0.0, atol=1e-9)               # 방향 0 그대로 (직진)
+    assert np.allclose(last[:, 1], 0.0, atol=1e-9) and np.allclose(last[-1], ins.goal, atol=1e-9)
+    assert any(abs(q[2] - p[2]) > 1e-6 for pts, _ in moves[:-1] for p, q in zip(pts, pts[1:]))  # 그 앞은 조향 있음
