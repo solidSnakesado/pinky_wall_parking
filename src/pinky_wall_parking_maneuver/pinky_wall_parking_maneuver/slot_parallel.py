@@ -13,6 +13,7 @@
       line_intrusion = 차체가 이웃 칸 안으로 들어간 깊이 (칸 띠로 자른 차체 다각형, 주행 감시용).
       side_overshoot = 차체가 칸 폭 방향 선 (차선 쪽 / 연석 쪽) 을 넘은 깊이 (끝 자세 평가용).
       neighbor_boxes = 앞뒤 이웃 칸 중심 assoc 안의 라이다 원통 -> 이웃 핑키 상자 (칸 방향).
+      plan_inside = 칸 안 경로만 먼저 (출발 자세와 무관: 로봇이 멈추는 동안 계산해 plan_slot_parallel 의 inside 로 넘김).
       plan_area = 칸 밖 계획 범위 (칸과 출발 자세 둘레, 칸 길이의 area 배). 판·주차장 크기는 쓰지 않음.
       max_gears = 전체 기어 수 상한. 넘으면 못 들어가는 칸 (짧은 왕복 수십 번은 추종기가 따라가지 못함:
         170 mm 칸 + keep_lines 는 칸 안 85 번, 끝 위치 폭 방향 약 40 mm 어긋남). why (dict) 에 실패 이유.
@@ -96,13 +97,19 @@ def plan_area(start, slot, sp):
     return (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
 
 
-def plan_slot_parallel(start, slot, neighbors, bounds, car, op, sp=None, hp=None, why=None):
+def plan_inside(slot, neighbors, op, sp=None):
+    """Return the in-slot park moves (world, reversed unpark) or None; they do not depend on the start pose."""
+    return InSlot(slot, neighbors, op, sp or SlotParams()).park()
+
+
+def plan_slot_parallel(start, slot, neighbors, bounds, car, op, sp=None, hp=None, why=None, inside=()):
     """Return gears from start into a parallel slot (outside: Hybrid A*, inside: reversed unpark), or None.
 
     If why (dict) is given, why["reason"] says why None was returned (or "ok").
+    inside: the result of plan_inside computed earlier (moves or None); () = compute it here.
     """
     sp, why = sp or SlotParams(), why if why is not None else {}                    # 칸 파라미터, 실패 이유
-    inside = InSlot(slot, neighbors, op, sp).park()                                 # 칸 안 경로
+    inside = plan_inside(slot, neighbors, op, sp) if inside == () else inside       # 칸 안 경로
     if inside is None or len(inside) > sp.max_gears:                                # 칸 안만으로 상한을 넘으면 칸 밖은 안 봄
         why["reason"] = "in-slot not found" if inside is None else f"too many gears (in-slot {len(inside)})"
         return None
