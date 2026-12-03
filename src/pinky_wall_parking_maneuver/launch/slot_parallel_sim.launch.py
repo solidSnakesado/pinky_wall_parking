@@ -16,6 +16,7 @@
 인자: scene (config 파일 이름), slot_length, style (multi / video), entry_gear (-1 후진 / +1 전진 진입), slot_x, slot_y,
       start_y, start_yaw, keep_lines (true = 칸 선 넘지 않기), use_gpu, viewer, camera, physics_config,
       lidar_model (ideal = /scan 그대로 / real_c1 = 실물 특성 /scan_real + 노드 laser yaw -2.2°, 근거리 보정),
+      drive_model (ideal = 명령이 바로 반영 / real_pinky1 = 실물 반응 지연, 노드 명령은 /cmd_vel_cmd 로 나감),
       tol_x (정렬 허용 길이 방향 m, 비우면 SlotParams 기본),
       eval (true = slot_parallel_eval: MuJoCo 정답 위치로 최종 자세·칸 선 침범·이웃 거리·odom 오차 요약),
       search (true = slot_search_node 로 칸 찾기, 시작은 /slot_search/start),
@@ -52,9 +53,11 @@ from launch.substitutions import LaunchConfiguration                            
 from launch_ros.actions import Node                                                 # 노드 실행
 
 SIM_ARGS  = [("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
-             ("physics_config", ""), ("lidar_model", "ideal")]                      # 시뮬로 넘기는 인자
+             ("physics_config", ""), ("lidar_model", "ideal"),                      # 시뮬로 넘기는 인자
+             ("drive_model", "ideal")]
 LIDARS    = {"ideal": ("/scan", 0.0, False),                                        # 시뮬 모델 -> (스캔, yaw, 근거리)
              "real_c1": ("/scan_real", -2.2, True)}                                 # 짝을 launch 에서 고정
+DRIVES    = {"ideal": "cmd_vel", "real_pinky1": "/cmd_vel_cmd"}                     # 시뮬 모델 -> 노드 명령 토픽
 NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("style", "multi"),
              ("entry_gear", "-1"), ("slot_x", "0.600"), ("slot_y", "-0.200"),
              ("start_y", ""), ("start_yaw", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
@@ -68,6 +71,10 @@ def setup(context):
     if lidar not in LIDARS:                                                         # 오타를 launch 시작 때 알림
         raise ValueError(f"lidar_model must be one of {sorted(LIDARS)}: {lidar}")
     scan, yaw_off, near = LIDARS[lidar]
+    drive     = LaunchConfiguration("drive_model").perform(context)
+    if drive not in DRIVES:
+        raise ValueError(f"drive_model must be one of {sorted(DRIVES)}: {drive}")
+    remaps    = [("scan", scan), ("cmd_vel", DRIVES[drive])]                        # 스캔, 속도 명령 토픽
     dy        = float(arg["start_y"] or 0.0)                                        # 출발 y (장면 좌표)
     yaw       = math.radians(float(arg["start_yaw"] or 0.0))                        # 출발 방향 (장면 좌표)
     c, s      = math.cos(yaw), math.sin(yaw)
@@ -93,7 +100,7 @@ def setup(context):
                output="screen", parameters=[params])] if arg["eval"].lower() == "true" else []
     jpeg = search and arg["compressed"].lower() == "true"                           # 압축 영상으로 탐색
     ev += [Node(package="pinky_wall_parking_maneuver", executable="slot_search_node", name="slot_search",
-                output="screen", remappings=[("scan", scan)],
+                output="screen", remappings=remaps,
                 parameters=[{"use_sim_time": True, "slot_side": 1, "laser_yaw_offset_deg": yaw_off,
                              "near_correction": near, "compressed": jpeg,
                              "image_topic": "camera/image_raw/compressed" if jpeg else "camera/image_raw",
@@ -105,7 +112,7 @@ def setup(context):
     return [*ev, IncludeLaunchDescription(PythonLaunchDescriptionSource(
                 os.path.join(sim_share, "launch", "scene_sim.launch.py")), launch_arguments=sim_args.items()),
             Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_node", name="slot_parallel",
-                 output="screen", parameters=[params], remappings=[("scan", scan)])]
+                 output="screen", parameters=[params], remappings=remaps)]
 
 
 def generate_launch_description():

@@ -11,11 +11,14 @@
   3. 세워 둔 핑키 정답 위치 static tf: world -> parked_<i> (평가용)
   4. lidar_model: ideal (기본, /scan 그대로) / real_c1 (scan_realism_node: /scan -> 실물 특성 -> /scan_real,
      값 = config/lidar_real_c1.yaml). 처리 노드는 scan:=/scan_real 로 remap
+  5. drive_model: ideal (기본, 명령이 바로 반영) / real_pinky1 (drive_lag_node: /cmd_vel_cmd -> 실물 반응 지연 -> /cmd_vel,
+     값 = config/drive_real_pinky1.yaml). 주행 노드는 cmd_vel:=/cmd_vel_cmd 로 remap
 실행: ros2 launch pinky_wall_parking_sim scene_sim.launch.py
       ros2 launch pinky_wall_parking_sim scene_sim.launch.py scene:=/path/to/scene.yaml camera:=false
       ros2 launch pinky_wall_parking_sim scene_sim.launch.py camera:=true physics_config:=mujoco_real_camera.yaml
       ros2 launch pinky_wall_parking_sim scene_sim.launch.py scene:=/path/to/scene.yaml start_y:=-0.040
       ros2 launch pinky_wall_parking_sim scene_sim.launch.py lidar_model:=real_c1
+      ros2 launch pinky_wall_parking_sim scene_sim.launch.py drive_model:=real_pinky1
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
@@ -43,8 +46,10 @@ WORLD_DIR = Path.home() / ".cache" / "pinky_wall_parking"                       
 SCENE     = os.path.join(get_package_share_directory("pinky_wall_parking_sim"), "config", "scene_parallel_two.yaml")
 CONFIG    = os.path.join(get_package_share_directory("pinky_wall_parking_sim"), "config")
 LIDARS    = {"ideal": "", "real_c1": "lidar_real_c1.yaml"}                          # 라이다 모델 -> 특성 파일
+DRIVES    = {"ideal": "", "real_pinky1": "drive_real_pinky1.yaml"}                  # 주행 모델 -> 지연 파일
 ARGS      = [("scene", SCENE), ("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
-             ("physics_config", ""), ("start_y", ""), ("start_yaw", ""), ("lidar_model", "ideal")]
+             ("physics_config", ""), ("start_y", ""), ("start_yaw", ""), ("lidar_model", "ideal"),
+             ("drive_model", "ideal")]
 
 
 def setup(context):
@@ -81,6 +86,13 @@ def setup(context):
         tfs.append(Node(package="pinky_wall_parking_sim", executable="scan_realism_node", name="scan_realism",
                         output="screen", parameters=[os.path.join(CONFIG, LIDARS[lidar]), {"use_sim_time": True}],
                         remappings=[("scan_in", "/scan"), ("scan_out", "/scan_real")]))
+    drive = LaunchConfiguration("drive_model").perform(context)
+    if drive not in DRIVES:                                                         # 오타를 launch 시작 때 알림
+        raise ValueError(f"drive_model must be one of {sorted(DRIVES)}: {drive}")
+    if DRIVES[drive]:
+        tfs.append(Node(package="pinky_wall_parking_sim", executable="drive_lag_node", name="drive_lag",
+                        output="screen", parameters=[os.path.join(CONFIG, DRIVES[drive]), {"use_sim_time": True}],
+                        remappings=[("cmd_in", "/cmd_vel_cmd"), ("cmd_out", "/cmd_vel")]))
     return [IncludeLaunchDescription(PythonLaunchDescriptionSource(pinky), launch_arguments=args.items()), *tfs]
 
 
