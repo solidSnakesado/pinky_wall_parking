@@ -5,6 +5,10 @@
       같은 방향 (전진 / 후진) 구간끼리 묶어 기어로 나눈다.
       추종 = 기어마다 pure pursuit. 앞보기 점까지 원호 곡률 k = 2 y / (x^2 + y^2) 를 |k| <= 1 / R 로 자르고 w = v k.
       그래서 늘 |w| <= |v| / R (차량 조건) 이고 v = 0 이면 w = 0. 기어 끝 접선 방향 남은 거리 <= goal_tol 이면 그 기어를 끝낸다.
+      방향 추종 (yaw_len > 0, 짧은 경로용): 앞보기 거리보다 짧은 경로에서는 앞보기 점이 늘 경로 끝 너머 직선 위라
+      pure pursuit 가 거의 회전을 명령하지 않음 (실물 자세 맞춤: 계획 -1.9 deg 에 명령 -0.35 deg, 방향을 못 고침).
+      그래서 가장 가까운 경로 점의 곡률을 그대로 쓰고 (앞먹임) 방향 오차 / yaw_len 을 더함. 목표 방향 = 경로 방향에서
+      옆 오차를 줄이는 쪽으로 atan (옆 오차 / lat_len) 만큼 돌린 방향. 곡률 한도 (차량 조건) 는 같음.
 실행: 라이브러리 (t_parking, 단위 시험에서 호출). rsplan 은 pip 패키지 (pip install rsplan).
 """
 
@@ -36,6 +40,8 @@ class CarParams:
     v_slow:      float = 0.02                                                       # 기어 끝 근처 속도 (m/s)
     slow_dist:   float = 0.05                                                       # 이 거리 안에서 v_slow (m)
     goal_tol:    float = 0.003                                                      # 기어 끝 판정 (m)
+    yaw_len:     float = 0.0                                                        # 방향 추종: 방향 오차 거리 (m, 0 = 끔)
+    lat_len:     float = 0.03                                                       # 방향 추종: 옆 오차 거리 (m)
 
 
 def wrap(a):
@@ -104,6 +110,8 @@ class GearTracker:
         rest   = self.to_end(x, y)
         if rest <= self.p.goal_tol:
             return 0.0, 0.0, True
+        if self.p.yaw_len > 0.0:
+            return self.heading(pose, rest)
         tx, ty = self.target()
         dx, dy = tx - x, ty - y
         lx     = math.cos(yaw) * dx + math.sin(yaw) * dy                            # 로봇 기준 앞보기 점
@@ -111,6 +119,21 @@ class GearTracker:
         kmax   = 1.0 / self.p.turn_radius
         k      = max(-kmax, min(kmax, 2.0 * ly / max(lx * lx + ly * ly, 1e-9)))     # 원호 곡률, 차량 조건으로 자름
         v      = self.dir * (self.p.v_slow if rest < self.p.slow_dist else self.p.v_max)
+        return v, v * k, False
+
+    def heading(self, pose, rest):
+        """Return (v, w, False): follow the path heading with its curvature fed forward (short paths)."""
+        x, y, yaw = pose
+        j   = int(np.searchsorted(self.s, self.s[self.i] + 1e-6, side="right"))     # 앞쪽에서 처음으로 떨어진 점 (겹친 점 건너뜀)
+        j   = min(j, len(self.pts) - 1)
+        px, py, pyaw = self.pts[self.i]
+        ds  = self.s[j] - self.s[self.i]                                            # 경로 곡률 (진행 거리당 방향 변화)
+        kff = self.dir * wrap(self.pts[j, 2] - pyaw) / ds if ds > 1e-9 else 0.0
+        ey  = -math.sin(pyaw) * (x - px) + math.cos(pyaw) * (y - py)                # 경로 기준 옆 오차 (왼쪽 +)
+        eth = wrap(pyaw - self.dir * math.atan2(ey, self.p.lat_len) - yaw)          # 목표 방향 - 지금 방향
+        kmax = 1.0 / self.p.turn_radius
+        k    = max(-kmax, min(kmax, kff + self.dir * eth / self.p.yaw_len))         # 차량 조건으로 자름
+        v    = self.dir * (self.p.v_slow if rest < self.p.slow_dist else self.p.v_max)
         return v, v * k, False
 
 
