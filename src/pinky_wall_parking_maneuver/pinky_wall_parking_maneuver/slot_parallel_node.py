@@ -66,7 +66,7 @@ class SlotParallelNode(Node):
         self.p = p = {n: self.declare_parameter(n, v).value for n, v in (
             ("slot_x", 0.600), ("slot_y", -0.200), ("slot_yaw_deg", 0.0), ("slot_side", 1), ("observe_time", 2.0),
             ("assoc", 0.08), ("stop_margin", 0.003), ("odom_timeout", 0.5), ("max_align", 3), ("settle", 0.5),
-            ("laser_yaw_offset_deg", 0.0), ("near_correction", False))}
+            ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("align_yaw_len", 0.02))}
         self.slot, self.phase = Slot(p["slot_x"], p["slot_y"], math.radians(p["slot_yaw_deg"]), p["slot_side"]), "IDLE"
         self.odom, self.odom_t, self.pts, self.lidar = None, 0.0, None, None        # 최신 odom, 닿을 수 있는 점, 라이다 tf
         self.track, self.t0, self.gears, self.follow = None, 0.0, None, None        # 퍼크, 관측 시작, 경로, 추종
@@ -171,7 +171,7 @@ class SlotParallelNode(Node):
         if not fix or self.aligns >= self.p["max_align"]:
             return self.stop("DONE" if fix == [] else f"DONE ({'align limit' if fix else 'align not found'})")
         self.aligns, self.gears = self.aligns + 1, fix
-        self.follow = PathFollower(fix, replace(self.cp, goal_tol=0.001))           # 정렬은 끝 판정 1 mm
+        self.follow = PathFollower(fix, replace(self.cp, goal_tol=0.001, yaw_len=self.p["align_yaw_len"]))  # 방향 추종
         self.set_phase("ALIGN")
 
     def set_phase(self, phase):
