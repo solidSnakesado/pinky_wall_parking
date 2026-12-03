@@ -9,6 +9,7 @@
       - 이웃 물체가 나눔 선 바로 옆 (칸 밖 5 mm) 까지 와 있어도 빈 칸은 그대로
       - 카메라 칸이 라이다 빈 공간 중심과 20 mm 달라도 카메라 위치를 씀 (occ 없으면 이전 규칙 = lidar(cam mismatch))
       - 가운데 칸이 차 있고 다음 칸 선이 보이면 다음 빈 칸을 고름
+      - occluders: 물체 격자 중 로봇 앞쪽 것만 로봇 기준 상자 (격자 크기, 높이 1 m) 로 돌려줌 (카메라 가림용)
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_maneuver/test/test_occupancy.py
 """
 
@@ -103,3 +104,14 @@ def test_next_slot_when_first_is_occupied():
     lines = [lane, curb, div(0.485), div(0.715), div(0.945), div(1.175)]            # 칸 4 개
     f = run(lines, [(0.370, -0.200)], face(0.55, 0.65, -0.17))[0]                   # 둘째 칸에 물체, 셋째·넷째 빈 칸
     assert dist(f, (0.830, -0.200)) < 0.001 and f.src["check"] == "cam+lidar"
+
+
+def test_occluders_are_cells_ahead_in_the_robot_frame():
+    view, pose = LidarView(ObsParams()), (0.2, 0.1, math.radians(90.0))             # 로봇: +y 를 봄
+    pts = np.array([[0.205, 0.505], [0.405, 0.105], [0.205, -0.295]])               # 앞 0.4 m, 오른쪽 0.2 m, 뒤 0.4 m
+    for _ in range(3):
+        view.update(pts, pose[:2])
+    boxes = sorted(view.occluders(pose))
+    assert len(boxes) == 2                                                          # 뒤쪽 격자는 뺌 (카메라에 안 보임)
+    assert np.allclose([b[:2] for b in boxes], [(0.005, -0.205), (0.405, -0.005)], atol=1e-9)
+    assert all(b[2:] == (-pose[2], 0.005, 0.005, 1.0) for b in boxes)               # 지도 축 격자, 높이 모름 = 1 m

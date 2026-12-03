@@ -9,7 +9,7 @@
         - 자세: 출발 기준 (출발 = 원점, 진행 = +x. 실물 odom 은 누적되어 그대로 쓰면 선 지도 범위 밖), goal 만 odom.
           영상·스캔은 찍힌 시각 (header stamp) 의 odom (기록 약 20 s 보간): 영상이 늦게 오면 구분선이 지도에서 흩어짐
         - 라이다: 스캔 -> LidarView (원통 = 이웃 차 중심, 모든 점 격자 = 물체가 있는 곳, 모양 무관 -> 찬 칸은 후보에서 뺌)
-        - 카메라: LineMap.add (영상, 자세, 이웃 차 상자) -> 지도 선 -> fuse -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
+        - 카메라: LineMap.add (영상, 자세, 이웃 차 상자 + 라이다가 본 물체 자리) -> 지도 선 -> fuse -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정
       STOP: 정지, settle 초 뒤 confirm_k 개의 중심·방향·크기 평균을 goal 로 -> DONE. max_dist 를 가도 못 찾으면 FAIL
       slot_side 는 주차 노드와 같아야 함. slot_length = 표준 칸 길이. min_scans = 영상 전에 처리할 스캔 수
@@ -133,7 +133,7 @@ class SlotSearchNode(Node):
             return self.get_logger().warn(f"image: {exc}")
         (hl, hw, _), cars = body_half(self.op), self.track.pucks()                  # 차체 반치수, 이웃 차 중심 (출발 기준)
         boxes = [(*relative(odom, (*c, 0.0))[:2], 0.0, hl, hw) for c in cars]       # 로봇 기준 상자 (방향 = 진행 방향)
-        self.map.add(rgb, odom, boxes)
+        self.map.add(rgb, odom, boxes + self.track.occluders(odom))                 # + 라이다가 본 물체와 그 뒤 (가림)
         lines, diag = self.map.lines(), {}
         self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied()), len(lines), cars, diag)
 
