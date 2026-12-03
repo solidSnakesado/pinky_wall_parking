@@ -6,6 +6,8 @@
          이웃 차 (boxes, 라이다 OBB) 가 있으면 높이 box_h 의 3D 상자를 영상에 투영해 그 안 픽셀을 뺌
          (바닥면 = 차체 그대로, 윗면만 box_margin 넓힘: 차 옆 5 mm 의 차선 쪽 / 연석 선은 살림):
          바퀴 (색 무관) 는 바닥보다 높아 역투영하면 차 뒤로 길게 뻗은 가짜 선이 되기 때문
+         상자에 높이 (6 번째 값) 를 주면 그 높이까지 뺌: 높이를 모르는 물체 (라이다가 본 자리) 는 큰 값을 주어
+         그 자리 바닥부터 화면 위 끝까지 = 물체 뒤 (세워 둔 블럭 옆면 무늬가 바닥으로 늘어져 가짜 선이 됨, 실물 12-03)
       2. 픽셀 광선을 바닥 (z = 0) 과 만나는 점으로 (camera_model.Camera: 시뮬 기본값 또는 로봇별 보정 파일)
       3. 마스크를 바닥 격자 (res m/칸) 로 역투영 (warpPerspective) -> HoughLinesP -> 같은 직선 (각도, 거리) 끼리 합침
          far 0.70 m: 그보다 멀면 픽셀 1 개가 약 1 cm 깊이라 선이 뭉개짐. 나눔 선 (시선과 수직) 은 가까울 때만 보임
@@ -65,12 +67,12 @@ def line_mask(rgb, lp):
 
 
 def occluder_mask(boxes, cam, lp):
-    """Return a uint8 mask of pixels covered by boxes (cx, cy, yaw, hl, hw, base frame) of height box_h."""
+    """Return a uint8 mask of pixels covered by boxes (cx, cy, yaw, hl, hw[, height], base frame); height = box_h."""
     occ = np.zeros((cam.size[1], cam.size[0]), np.uint8)
-    for cx, cy, yaw, hl, hw in boxes:
-        co, si = math.cos(yaw), math.sin(yaw)
+    for cx, cy, yaw, hl, hw, *h in boxes:
+        co, si, top = math.cos(yaw), math.sin(yaw), (h[0] if h else lp.box_h)       # 높이 없으면 이웃 차 높이
         pts = [(cx + co * sx * (hl + m) - si * sy * (hw + m), cy + si * sx * (hl + m) + co * sy * (hw + m), z)
-               for z, m in ((0.0, 0.0), (lp.box_h, lp.box_margin)) for sx in (-1, 1) for sy in (-1, 1)]
+               for z, m in ((0.0, 0.0), (top, lp.box_margin)) for sx in (-1, 1) for sy in (-1, 1)]
         px, ok = cam.pixel(pts)
         if ok.sum() >= 3:                                                           # 카메라 앞 모서리만 (뒤쪽 차는 안 보임)
             cv2.fillConvexPoly(occ, cv2.convexHull(np.clip(px[ok], -1e5, 1e5).astype(np.int32)), 255)

@@ -8,6 +8,8 @@
       원통 = 원 맞춤 (fit_puck) 통과 + 라이다 max_range 안 + 홀로 섬 (스캔 순서로 앞뒤 묶음의 가장 가까운 점이 alone 보다 멂).
       점 2 개짜리 조각은 원 맞춤을 늘 통과하므로, 상자·벽의 조각 (바로 옆에 같은 물체의 점이 이어짐) 을 이 조건으로 뺌.
       핑키는 차체가 스캔 면보다 낮아 원통 주변에 다른 점이 없음
+      occluders = 물체 격자 중 로봇 앞쪽 것을 로봇 기준 상자 (격자 크기, 높이 tall) 로: 카메라 선 지도에서 물체와 그 뒤
+      (가려진 바닥) 를 빼는 데 씀 (line_slot.occluder_mask). 물체 높이는 모르므로 화면 위 끝까지 가리는 값
 한계: 핑키 원통 alone 안에 벽·다른 물체가 있으면 원통으로 보지 않음 (그 칸은 물체가 있는 곳으로는 남음).
       라이다 스캔 높이 (바닥에서 약 125 mm) 보다 낮은 물체, 라이다 빛을 돌려보내지 않는 면은 보이지 않음
 실행: 라이브러리 (slot_search_node 가 사용, slot_fusion.fuse 의 occ 로 넘김)
@@ -57,3 +59,9 @@ class LidarView:
         """Return the centers (Nx2) of cells hit in at least min_hits scans."""
         keys = [k for k, n in self.count.items() if n >= self.min_hits]
         return (np.array(keys, dtype=float) + 0.5) * self.cell if keys else np.zeros((0, 2))
+
+    def occluders(self, pose, tall=1.0):
+        """Return boxes (x, y, yaw, hl, hw, height) in the robot frame at pose for occupied cells ahead of the robot."""
+        occ, (c, s), half = self.occupied() - pose[:2], (np.cos(pose[2]), np.sin(pose[2])), self.cell / 2
+        x, y = occ @ (c, s), occ @ (-s, c)                                          # 로봇 기준 (앞, 왼쪽)
+        return [(float(a), float(b), -pose[2], half, half, tall) for a, b in zip(x, y) if a > 0.0]
