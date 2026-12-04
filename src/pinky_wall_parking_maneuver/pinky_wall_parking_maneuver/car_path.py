@@ -9,6 +9,8 @@
       pure pursuit 가 거의 회전을 명령하지 않음 (실물 자세 맞춤: 계획 -1.9 deg 에 명령 -0.35 deg, 방향을 못 고침).
       그래서 가장 가까운 경로 점의 곡률을 그대로 쓰고 (앞먹임) 방향 오차 / yaw_len 을 더함. 목표 방향 = 경로 방향에서
       옆 오차를 줄이는 쪽으로 atan (옆 오차 / lat_len) 만큼 돌린 방향. 곡률 한도 (차량 조건) 는 같음.
+      PathFollower(short=...): 앞보기 거리보다 짧은 기어만 short 파라미터 (방향 추종, 작은 goal_tol) 로 따라감. 긴 경로 끝에
+      붙은 수 mm 기어 (12-04 시뮬 후진 진입: 4 mm 에 1.27 deg) 는 goal_tol 3 mm 와 pure pursuit 때문에 거의 안 움직였음.
 실행: 라이브러리 (t_parking, 단위 시험에서 호출). rsplan 은 pip 패키지 (pip install rsplan).
 """
 
@@ -138,10 +140,13 @@ class GearTracker:
 
 
 class PathFollower:
-    """기어를 차례로 추종. 기어가 바뀔 때 한 주기 멈춤."""
+    """기어를 차례로 추종. 기어가 바뀔 때 한 주기 멈춤. short = 앞보기보다 짧은 기어의 파라미터 (None = 모두 p)."""
 
-    def __init__(self, gears, p):
-        self.trackers = [GearTracker(pts, d, p) for pts, d in gears]
+    def __init__(self, gears, p, short=None):
+        def params(pts):                                                            # 기어 길이로 파라미터 고르기
+            length = float(np.hypot(*np.diff(np.asarray(pts)[:, :2], axis=0).T).sum())
+            return short if short is not None and length < p.lookahead else p
+        self.trackers = [GearTracker(pts, d, params(pts)) for pts, d in gears]
         self.k        = 0                                                           # 지금 기어 번호
 
     @property

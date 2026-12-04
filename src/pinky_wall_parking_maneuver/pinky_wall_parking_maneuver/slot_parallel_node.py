@@ -3,10 +3,9 @@
 역할: 라이다로 앞뒤 핑키를 찾고 평행 칸 경로 (slot_parallel) 를 만들어 차량식으로 따라가 주차한다.
 - 구독: odom, scan, tf, 탐색이 넘긴 칸 (slot_goal.GoalInbox: goal, goal_size, goal_cars). 발행:
   cmd_vel, slot_parallel/state, slot_parallel/path. 서비스: slot_parallel/start (Trigger)
-방법: OBSERVE (정지, 퍼크 -> 이웃 핑키 OBB) -> PLAN -> DRIVE -> ALIGN -> DONE. 탐색이 이웃 차를 함께 넘기면 OBSERVE 를
-      건너뛰고, PLAN 은 칸 안 경로부터 계산 (멈추는 settle 초와 겹침). 안전 정지: odom 끊김, 스캔 점이 차체 가장자리에
-      닿음, 자기 부품 (들린 앞판) 이 라이다를 가리면 PAUSE 로 서 있다가 풀리면 이어 감 (self_filter). 칸 = 파라미터 (실험: slot_x / slot_y / length) 또는 goal
-      (탐색 칸, 크기 = 같은 시각의 goal_size = 탐색이 잰 값, 없으면 FAIL). 칸 밖 계획 범위 = plan_area (판 크기 안 씀).
+방법: OBSERVE (정지, 퍼크 -> 이웃 핑키 OBB) -> PLAN -> DRIVE -> ALIGN -> DONE. 탐색이 이웃 차를 넘기면 OBSERVE 생략, PLAN 은
+      칸 안 경로부터 (settle 과 겹침). DRIVE 의 앞보기보다 짧은 기어와 ALIGN 은 방향 추종 (fine). 안전 정지 = self_filter
+      (odom 끊김, 차체에 닿는 스캔 점, 들린 앞판이 가리면 PAUSE 뒤 재개). 칸 = 파라미터 (실험) 또는 goal (탐색 칸, 크기 = 같은 시각 goal_size)
 실행: slot_parallel_sim.launch.py / slot_parallel_real.launch.py (탐색과 함께), 실험은 /slot_parallel/start 호출
 """
 
@@ -71,6 +70,7 @@ class SlotParallelNode(Node):
         self.odom, self.odom_t, self.pts, self.lidar = None, 0.0, None, None        # 최신 odom, 닿을 수 있는 점, 라이다 tf
         self.track, self.t0, self.gears, self.follow = None, 0.0, None, None        # 퍼크, 관측 시작, 경로, 추종
         self.nbs, self.aligns, self.intr = [], 0, 0.0                               # 이웃 상자, 정렬 횟수, 침범 (m)
+        self.fine = replace(self.cp, goal_tol=0.001, yaw_len=p["align_yaw_len"])    # 짧은 경로: 방향 추종, 끝 1 mm
         self.guard = SelfFilter(self.op, p["stop_margin"], REAL_NEAR if p["near_correction"] else None)
         self.buf = Buffer()                                                         # tf (라이다 장착 자세)
         self.tfl = TransformListener(self.buf, self)
@@ -146,7 +146,7 @@ class SlotParallelNode(Node):
         elif self.phase == "PLAN":
             self.cmd_pub.publish(Twist())                                           # 계획 중 정지
         elif self.phase == "READY":
-            self.follow = PathFollower(self.gears, self.cp)
+            self.follow = PathFollower(self.gears, self.cp, self.fine)              # 짧은 기어 = ALIGN 과 같은 추종
             self.set_phase("DRIVE")
         elif self.phase in ("DRIVE", "ALIGN"):
             kind, say = self.guard.verdict(self.odom, self.pts, self.now())         # go / wait / stop, 바뀔 때 알릴 말
@@ -171,7 +171,7 @@ class SlotParallelNode(Node):
         if not fix or self.aligns >= self.p["max_align"]:
             return self.stop("DONE" if fix == [] else f"FAIL {'align limit' if fix else 'align not found'}")
         self.aligns, self.gears = self.aligns + 1, fix
-        self.follow = PathFollower(fix, replace(self.cp, goal_tol=0.001, yaw_len=self.p["align_yaw_len"]))  # 방향 추종
+        self.follow = PathFollower(fix, self.fine)                                  # 방향 추종 (짧은 경로)
         self.set_phase("ALIGN")
 
     def set_phase(self, phase):
