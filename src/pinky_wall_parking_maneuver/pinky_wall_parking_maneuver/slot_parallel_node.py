@@ -169,7 +169,7 @@ class SlotParallelNode(Node):
                                f"yaw {math.degrees(a):+.2f} deg, line intrusion {self.intr * 1000:.1f} mm")
         fix = plan_align(self.odom, self.slot, self.nbs, self.cp, self.op, self.sp)
         if not fix or self.aligns >= self.p["max_align"]:
-            return self.stop("DONE" if fix == [] else f"DONE ({'align limit' if fix else 'align not found'})")
+            return self.stop("DONE" if fix == [] else f"FAIL {'align limit' if fix else 'align not found'}")
         self.aligns, self.gears = self.aligns + 1, fix
         self.follow = PathFollower(fix, replace(self.cp, goal_tol=0.001, yaw_len=self.p["align_yaw_len"]))  # 방향 추종
         self.set_phase("ALIGN")

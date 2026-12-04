@@ -10,6 +10,8 @@
       - 속도가 서서히 붙는 로봇 (명령 0.1 s 늦음 + 1 차 지연 0.08 s, 실물 12-03 18:24 녹화에 맞춘 값) 도 한 번에 범위 안.
         방향 전환 지점을 지나쳐도 겹친 점에서 곡률이 0 이 되지 않아야 함 (실물: -1.72 -> +1.24 -> -1.82 deg 로 오감)
       - 차량 조건: 늘 |w| <= |v| / R, v = 0 이면 w = 0 (제자리 회전 없음)
+      - 주행 끝 자세가 연석 선을 넘어 있어도 (시뮬 12-03: 방향 +4.12 deg, 뒤 모서리가 0.6 mm 넘음) 정렬 경로가 나오고,
+        그 경로는 선을 더 넘지 않음. 이웃 차와 겹친 자세는 경로 없음 (slot_free.free_lines)
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_maneuver/test/test_align_follow.py
 """
 
@@ -24,7 +26,9 @@ import pytest                                                                   
 from pinky_wall_parking_maneuver.car_path import CarParams                          # 차량 파라미터
 from pinky_wall_parking_maneuver.car_path import PathFollower                       # 시험 대상
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 차체 치수
+from pinky_wall_parking_maneuver.slot_parallel import neighbor_boxes                # 이웃 차 상자
 from pinky_wall_parking_maneuver.slot_parallel import plan_align                    # 정렬 계획
+from pinky_wall_parking_maneuver.slot_parallel import side_overshoot                # 연석 선 넘은 깊이
 from pinky_wall_parking_maneuver.slot_parallel import Slot                          # 칸
 from pinky_wall_parking_maneuver.slot_parallel import SlotParams                    # 칸 파라미터
 
@@ -91,3 +95,24 @@ def test_heading_follow_with_slow_speed_response(start):
     passes, (_, y, yaw), worst, spun = align(start, 0.02, lag=2, tau=0.08)
     assert passes == 1 and abs(yaw) <= 1.0 and abs(y) <= 4.0                        # 방향 전환 지점을 지나쳐도 한 번에
     assert worst <= 1.0 + 1e-9 and not spun
+
+
+def over_line(start):
+    """Return (gears or None, deepest curb-line overshoot on the path mm, at the start mm) for a 230 mm sim slot."""
+    sp   = SlotParams(length=0.230, width=0.119, keep_lines=True, tol_x=0.005, line_margin=0.004)
+    cars = neighbor_boxes([(-0.230, 0.0), (0.230, 0.0)], SLOT, sp, OP, 0.08)[0]     # 앞뒤 이웃 차
+    pose = SLOT.to_world((start[0] / 1000 - OFF, start[1] / 1000, math.radians(start[2])))
+    fix  = plan_align(pose, SLOT, cars, CP, OP, sp)
+    deep = max((side_overshoot(p, SLOT, sp, OP) for g, _ in fix or [] for p in g), default=0.0)
+    return fix, deep * 1000, side_overshoot(pose, SLOT, sp, OP) * 1000
+
+
+@pytest.mark.parametrize("start", [(-1.2, 0.2, 4.12), (-1.2, 0.2, 5.0), (-1.2, -1.0, -4.5)])
+def test_align_starts_from_a_pose_over_the_curb_line(start):
+    fix, deep, at_start = over_line(start)
+    assert at_start > 0.2 and fix and deep <= at_start + 1e-3                       # 넘은 자세에서 시작, 더 넘지 않음
+    assert abs(math.degrees(fix[-1][0][-1][2])) <= 1.0                              # 끝 방향은 허용 범위
+
+
+def test_no_align_from_a_pose_overlapping_a_neighbor_car():
+    assert over_line((105.0, 0.0, 0.0))[0] is None                                  # 차와 겹침 = 경로 없음 (선만 물림)

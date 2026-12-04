@@ -6,6 +6,7 @@
       칸 밖 = 지금 자세 -> 칸 안 경로 시작 자세까지 hybrid_astar (이웃 상자 + 연석, 칸 안과 같은 여유).
       둘을 이어 car_path 기어 목록으로 낸다 (PathFollower 로 추종). 정렬 = InSlot.align (지금 자세 -> 허용 범위,
       추종 오차로 연석 여유 안쪽에 서도 빠져나오도록 정렬만 연석 여유 0).
+      정렬 시작 자세가 칸 선을 이미 넘어 있으면 그 선만 넘은 만큼 물리고 찾는다 (slot_free.free_lines).
       연석 = 선에서 curb_margin 안쪽까지 (칸 폭 120 mm - 차체 110 mm = 양쪽 5 mm 라 이웃 여유 8 mm 와 따로).
       칸 안 반경 = R x 1.2 (0.18 m): R 그대로면 추종이 더 꺾을 여유가 없어 끝 방향 오차 약 8 deg (이상 기구학 시험).
       keep_lines = 앞뒤 이웃 칸 사각형 (나눔 선 중심부터, 연석 선 ~ 차선 쪽 선) 도 장애물 (칸 선 넘지 않기).
@@ -31,6 +32,7 @@ from pinky_wall_parking_maneuver.hybrid_astar import HybridAStar                
 from pinky_wall_parking_maneuver.obstacles import Obb                               # 상자
 from pinky_wall_parking_maneuver.obstacles import Obstacles                         # 장애물 묶음
 from pinky_wall_parking_maneuver.obstacles import robot_obb                         # 내 차체
+from pinky_wall_parking_maneuver.slot_free import free_lines                        # 넘은 칸 선 물리기
 from pinky_wall_parking_maneuver.slot_search import InSlot                          # 칸 안 탐색
 
 
@@ -180,7 +182,9 @@ def neighbor_boxes(pucks, slot, sp, op, assoc):
 def plan_align(pose, slot, neighbors, car, op, sp=None):
     """Return alignment gears from pose (inside the slot), [] if aligned, or None if not found."""
     sp = replace(sp or SlotParams(), curb_margin=0.0, style="multi")                # 정렬: 연석 선까지, 기어 번갈아
-    moves = InSlot(slot, neighbors, op, sp).align(pose)                             # 정렬 움직임
+    ins = InSlot(slot, neighbors, op, sp)
+    free_lines(ins, slot.to_slot(pose), len(neighbors))                             # 이미 넘은 칸 선은 그만큼 물림
+    moves = ins.align(pose)                                                         # 정렬 움직임
     if not moves:
         return moves
     pts = [(x, y, a, d) for g, d in moves for x, y, a in g]                         # 점 (기어 포함)
