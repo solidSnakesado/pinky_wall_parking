@@ -90,6 +90,21 @@ class Camera:
         return np.column_stack([self.f * po[:, 0] / z + self.c[0] - 0.5,
                                 self.fy * po[:, 1] / z + self.c[1] - 0.5]), ok
 
+    def row_depth(self, x):
+        """Return the ground depth (m) covered by one pixel row straight ahead at distance x (m, base)."""
+        px, _ = self.pixel([[x, 0.0], [x + 1e-3, 0.0]])
+        return 1e-3 / max(abs(px[1, 1] - px[0, 1]), 1e-9)
+
+    def depth_range(self, tol, near, far):
+        """Return the largest x in [near, far] whose pixel row depth is <= tol (near if none; far if all)."""
+        if self.row_depth(far) <= tol:
+            return far
+        lo, hi = near, far                                                          # 줄 깊이는 멀수록 커짐
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if self.row_depth(mid) <= tol else (lo, mid)
+        return lo
+
 
 def load_camera(path):
     """Return a Camera from a robot camera file (ost.yaml + tilt_deg, roll_deg, cam_z); '' = simulator camera."""

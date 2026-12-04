@@ -109,7 +109,7 @@ class SlotSearchNode(Node):
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
         self.start, self.track, self.hits, self.scans = self.odom, LidarView(self.op), [], 0
-        self.map = LineMap.with_camera(self.p["camera_file"])                       # 칸 선 지도 (카메라 파일)
+        self.map = LineMap.with_camera(self.p["camera_file"], self.p["confirm_tol"])  # 한 줄 <= confirm_tol 인 바닥만
         self.keep = LaneKeep(self.p["cruise_v"], self.p["k_yaw"], self.fp)          # 선 기준 주행 (새 선)
         self.set_phase("CRUISE")
         response.success, response.message = True, "started"

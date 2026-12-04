@@ -7,6 +7,8 @@
       - 바닥 점 -> 픽셀 -> 바닥 점 왕복이 같음
       - 원본 영상 (왜곡 있음) 에 cv2.projectPoints 로 찍은 점을 undistortPoints (P) 로 편 위치 = Camera.pixel
       - 왜곡 펴기: 원본 영상의 한 점 무늬가 편 영상에서 Camera.pixel 위치로 옮겨짐, 왜곡 없으면 그대로
+      - 영상 한 줄의 바닥 깊이: 멀수록 커짐 (시뮬 0.3 m 약 1.9 mm, 0.7 m 약 11 mm). depth_range(5 mm) 는 그 깊이가
+        5 mm 가 되는 거리 (시뮬 약 0.48 m), 범위 끝에서는 near / far
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_vision/test/test_camera_model.py
 """
 
@@ -84,3 +86,12 @@ def test_rectify_moves_dot_to_pixel():
     v, u = np.nonzero(cam.rectify(img) > 127)
     want = cam.pixel(pt[:, :2])[0][0]
     assert math.hypot(u.mean() - want[0], v.mean() - want[1]) < 1.0                 # 편 영상에서 같은 자리 (px)
+
+
+def test_row_depth_and_range():
+    cam = Camera()
+    d = [cam.row_depth(x) for x in (0.2, 0.3, 0.5, 0.7)]
+    assert all(a < b for a, b in zip(d, d[1:])) and 0.0015 < d[1] < 0.0025 and 0.010 < d[3] < 0.012
+    r = cam.depth_range(0.005, 0.10, 0.70)
+    assert 0.45 < r < 0.50 and abs(cam.row_depth(r) - 0.005) < 1e-5
+    assert cam.depth_range(1.0, 0.10, 0.70) == 0.70 and cam.depth_range(1e-6, 0.10, 0.70) == 0.10
