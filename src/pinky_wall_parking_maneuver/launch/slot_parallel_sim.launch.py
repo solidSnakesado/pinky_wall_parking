@@ -19,6 +19,7 @@
       lidar_model (ideal = /scan 그대로 / real_c1 = 실물 특성 /scan_real + 노드 laser yaw -2.2°, 근거리 보정),
       parked (세워 둘 핑키: 비우면 장면 그대로 / none / 장면 parked 의 번호 "0,2"),
       pick (0 = 가장 좋은 후보 / n = 진행 방향으로 n 번째 빈 칸), max_dist (탐색 거리 한도 m, 비우면 노드 기본),
+      cruise_v (탐색 직진 속도 m/s, 비우면 노드 기본 0.03),
       drive_model (ideal = 명령이 바로 반영 / real_pinky1 = 실물 반응 지연, 노드 명령은 /cmd_vel_cmd 로 나감),
       tol_x (정렬 허용 길이 방향 m, 비우면 SlotParams 기본),
       eval (true = slot_parallel_eval: MuJoCo 정답 위치로 최종 자세·칸 선 침범·이웃 거리·odom 오차 요약),
@@ -65,7 +66,7 @@ NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("
              ("entry_gear", "-1"), ("slot_x", "0.600"), ("slot_y", "-0.200"),
              ("start_y", ""), ("start_yaw", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
              ("search", "false"), ("line_margin", ""), ("compressed", "false"),
-             ("pick", "0"), ("max_dist", ""), ("start_x", "")]                      # 노드 / 장면 인자
+             ("pick", "0"), ("max_dist", ""), ("cruise_v", ""), ("start_x", "")]     # 노드 / 장면 인자
 
 
 def setup(context):
@@ -109,7 +110,8 @@ def setup(context):
                              "near_correction": near, "compressed": jpeg,
                              "image_topic": "camera/image_raw/compressed" if jpeg else "camera/image_raw",
                              "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"]),
-                             **({"max_dist": float(arg["max_dist"])} if arg["max_dist"] else {})}])] if search else []
+                             **({"max_dist": float(arg["max_dist"])} if arg["max_dist"] else {}),
+                             **({"cruise_v": float(arg["cruise_v"])} if arg["cruise_v"] else {})}])] if search else []
     ev += [Node(package="image_transport", executable="republish", name="camera_compress",
                 parameters=[{"in_transport": "raw", "out_transport": "compressed", "use_sim_time": True}],
                 remappings=[("in", "camera/image_raw"),
