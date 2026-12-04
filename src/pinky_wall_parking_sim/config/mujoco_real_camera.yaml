@@ -3,6 +3,7 @@
 #   camera.height 360 -> 480, camera.horizontal_fov 1.1519 -> 0.934 (53.5 deg).
 #   camera.height 360 -> 480, camera.horizontal_fov 1.1519 -> 0.934 (53.5 deg).
 #   visual (light_diffuse, headlight) added for even indoor light (read by the wall-parking model.py).
+#   motors.velocity_integral added (see the note there, read by the wall-parking model.py).
 # Keep the rest in sync with the original file.
 # MuJoCo-only settings. No changes to the common URDF are necessary.
 physics:
@@ -21,6 +22,12 @@ joints:
   armature: 0.00001
 motors:
   velocity_gain: 0.08
+  # wall-parking: integral term (1/s) so the wheels follow the command like the real Pinky 1 (measured speed /
+  #   command: straight 0.99, turning 1.00-1.03). With the proportional actuator alone the wheel speed depended on
+  #   the load: reversing in a turn of R 0.15 m gave 0.90 x speed and 1.13 x turn rate, which left a 2-4 deg heading
+  #   error at the end of a parking drive. With 10: 1.01 and 0.97; 5-40 give the same parking result.
+  #   Raising velocity_gain instead (0.3 or more) made the wheels slip (odometry off by 3-6 mm).
+  velocity_integral: 10
   max_speed: 14
   max_torque: 0.15
   # Wheel speed ramp like the real XL330 velocity profile: Profile Acceleration 200
