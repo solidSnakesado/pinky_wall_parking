@@ -13,16 +13,24 @@
       칸 좌표: 원점 = 칸 중심, x = 칸 길이 방향, +y = 차선 쪽, -y 끝 = 연석 선 (curb_margin 안쪽까지만).
       충돌 = SAT, ds 마다. 한 노드의 움직임 (조향 3 가지) 자세 전부를 배열로 한 번에 검사 (strokes, hits):
         자세를 차례로 더해 만들어 하나씩 계산한 것과 같은 값, 계획 시간 약 1/3.
+        큐 앞쪽 BATCH 노드 몫을 묶어 처음 닿는 점까지만 검사 (stroke_batch, 같은 결과, 12-04 클라우드 2.3-3.7 배).
 실행: 라이브러리 (칸 Slot, 파라미터 SlotParams 는 slot_parallel 에 있음).
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 from collections import deque                                                       # 너비 우선 큐
+import itertools                                                                    # 큐 앞쪽 몇 개
 import math                                                                         # 삼각 함수
 import time                                                                         # 시간 제한
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np                                                                  # 자세·상자 배열
+
+# --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.stroke_batch import batch_strokes                  # 여러 노드 움직임 한 번에
+from pinky_wall_parking_maneuver.stroke_batch import Poses                          # 움직임 점 (필요할 때 변환)
+
+BATCH = 64                                                                          # 한 번에 움직임을 만드는 노드 수 (결과와 무관)
 
 
 def sat_hit(r, b):
@@ -88,24 +96,7 @@ class InSlot:
 
     def strokes(self, p, d, ks):
         """Return [(poses, first out index or None), ...]: one move per curvature in ks (gear d), every ds to a hit."""
-        ds, kv, one = self.sp.ds, np.array(ks)[:, None], np.ones((len(ks), 1))      # 간격, 곡률 (K, 1)
-        dth = np.repeat(d * kv * ds, self.n, axis=1)                                # 점마다 방향 변화
-        th = np.cumsum(np.hstack((p[2] * one, dth)), axis=1)                        # 방향 (차례로 더함)
-        sn, cs, kz = np.sin(th), np.cos(th), np.where(kv == 0, 1.0, kv)             # 직진 행은 나눗셈 피함
-        ix = np.where(kv == 0, d * ds * cs[:, :-1], (sn[:, 1:] - sn[:, :-1]) / kz)
-        iy = np.where(kv == 0, d * ds * sn[:, :-1], (cs[:, :-1] - cs[:, 1:]) / kz)
-        x = np.cumsum(np.hstack((p[0] * one, ix)), axis=1)[:, 1:]                   # 자세 (K, n)
-        y = np.cumsum(np.hstack((p[1] * one, iy)), axis=1)[:, 1:]
-        th, c, s = th[:, 1:], cs[:, 1:], sn[:, 1:]
-        cx, cy = x + self.off * c, y + self.off * s                                 # 차체 중심
-        h = self.hits(*(v.ravel() for v in (cx, cy, c, s, th))).reshape(th.shape)
-        o = cy - self.hl * np.abs(s) - self.op.body_w * np.abs(c) > self.top        # 차체 전체가 이웃 위 (빠져나옴)
-        out = []                                                                    # 곡률별 (자세, 처음 빠져나온 점)
-        for i in range(len(ks)):
-            m = int(h[i].argmax()) if h[i].any() else self.n                        # 처음 닿는 점 앞까지
-            fo = int(o[i, :m].argmax()) if o[i, :m].any() else None
-            out.append((list(zip(x[i, :m].tolist(), y[i, :m].tolist(), th[i, :m].tolist())), fo))
-        return out
+        return [(pts.tolist(), fo) for pts, fo in batch_strokes(self, [(p, d, ks)])[0]]
 
     def search(self, start, done, timeout, max_nodes, extra=None, min_n=1, first=None):
         """Breadth-first search from start until done(pts, fo, d, k, node) gives an end index; moves or None.
@@ -116,16 +107,26 @@ class InSlot:
         k, sp, seen, video = 1.0 / self.sp.radius, self.sp, set(), self.sp.style == "video"
         q, t0 = deque([(start, 0, None, 0, self.deep(start))]), time.monotonic()    # (자세, 기어, 부모, 전환, 구간 시작 깊음)
         self.nodes, ks = 0, (k, -k, 0.0)                                            # 펼친 노드 수 (진단, PC 와 무관), 조향
+
+        def moves(node):                                                            # 펼칠 (기어, 전환 수, 조향)
+            for d in (1, -1):
+                ch = node[3] + (node[1] != 0 and d != node[1])                      # 기어 전환 수
+                if not ((not video and d == node[1]) or (video and ch > sp.max_changes)):
+                    yield d, ch, tuple(first if first and node[2] is None else ks)  # 첫 움직임만 조향 제한
+        made = {}                                                                   # 미리 만든 움직임 (큐 안 노드)
         while q and self.nodes < max_nodes and time.monotonic() - t0 < timeout:
             node = q.popleft()
             self.nodes += 1
-            for d in (1, -1):
-                ch = node[3] + (node[1] != 0 and d != node[1])                      # 기어 전환 수
-                if (not video and d == node[1]) or (video and ch > sp.max_changes):
-                    continue
+            if id(node) not in made:                                                # 큐 앞쪽 BATCH 개 몫을 한 번에
+                todo = [(z, m) for z in [node, *itertools.islice(q, BATCH - 1)] for m in moves(z)]
+                for kn in {m[2] for _, m in todo}:                                  # 조향 수가 같은 것끼리
+                    part = [(z, m) for z, m in todo if m[2] == kn]
+                    for (z, m), st in zip(part, batch_strokes(self, [(z[0], m[0], kn) for z, m in part])):
+                        made.setdefault(id(z), {})[m[0]] = st
+            got = made.pop(id(node), {})
+            for d, ch, kn in moves(node):
                 deep0 = node[4] if d == node[1] else self.deep(node[0])             # 이 기어 구간 시작이 칸 안
-                kn = first if first and node[2] is None else ks                     # 첫 움직임만 조향 제한
-                for kk, (pts, fo) in zip(kn, self.strokes(node[0], d, kn)):         # 한 번 움직임 (조향별)
+                for kk, (pts, fo) in zip(kn, got[d]):                               # 한 번 움직임 (조향별)
                     i = done(pts, fo, d, kk, (node[0], d, node[2], ch, deep0))
                     if i is not None:
                         return self.chain((pts[:i + 1], d, node))
@@ -147,7 +148,7 @@ class InSlot:
         moves = []                                                                  # 결과 (거꾸로)
         while last is not None:
             pts, d, node = last
-            moves.append((pts, d))
+            moves.append((pts.tolist() if isinstance(pts, Poses) else pts, d))
             last = node[2]
         return moves[::-1]
 
