@@ -4,6 +4,8 @@
 방법: 로봇이 x 0 ~ 0.55 m 를 똑바로 가며 12 장 (칸 옆 200 mm). odom 은 그대로 또는 방향 쏠림 3 deg/m 를 넣어 만든다.
       - 오차 없음: 차선 쪽 선·연석 선 3 mm, 빈 칸 (0.600, -0.200) 중심 5 mm·방향 0.5 deg·길이·폭 10 mm 안
       - 쏠림 +-3 deg/m: 보정 끔 (기본) 이면 마지막 자세 방향 오차 1.6 deg 넘음, 보정 켜면 그보다 작음
+      - with_camera(px_tol 5 mm): (0.05, -0.06), (0.10, -0.06) 에서 두 장. 앞 0.385-0.435 m 의 나눔 선 (x 0.485) 은
+        지도에 있고, 앞 0.615-0.665 m (한 줄 8-10 mm) 의 나눔 선 (x 0.715) 은 없음. px_tol 없으면 둘 다 있음
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_vision/test/test_line_map.py
 """
 
@@ -50,6 +52,21 @@ def test_no_drift_finds_lines_and_slot():
     r = empty_slot(lm)
     assert math.hypot(r.cx - 0.6, r.cy + 0.2) < 0.005 and abs(math.degrees(r.yaw)) < 0.5
     assert abs(r.length - 0.23) < 0.01 and abs(r.width - 0.12) < 0.01
+
+
+def dividers(lm):
+    """Return the x (map) of the lines across the lane."""
+    return [-d if math.sin(th) > 0 else d for th, d, _, _ in lm.lines() if abs(math.cos(th)) < 0.3]
+
+
+def test_far_ground_left_out_with_px_tol():
+    for tol in (0.005, None):
+        lm = LineMap.with_camera("", px_tol=tol)
+        for x in (0.05, 0.10):
+            lm.add(render((x, -0.06, 0.0)), (x, -0.06, 0.0))
+        xs = dividers(lm)
+        assert any(abs(v - 0.485) < 0.015 for v in xs), (tol, xs)                  # 앞 0.385-0.435 m: 있음
+        assert any(abs(v - 0.715) < 0.01 for v in xs) == (tol is None), (tol, xs)  # 앞 0.615-0.665 m
 
 
 def test_correction_reduces_heading_drift():

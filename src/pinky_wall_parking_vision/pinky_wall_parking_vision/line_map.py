@@ -13,11 +13,14 @@
       3. 보정된 자세로 두 격자를 지도 격자에 회전·이동 (warpAffine) 해서 센다 (선으로 보인 횟수, 보인 횟수)
       4. 보인 횟수 >= min_seen, 선 비율 >= min_ratio 인 칸 = 선 -> line_slot.fit_lines / find_slots (지도 좌표)
       오도메트리 오차는 움직인 거리만큼 쌓이므로 칸 근처 짧은 구간만 쌓고 탐색마다 새 지도로 시작한다
+      with_camera(px_tol=...): 영상 한 줄이 바닥 px_tol 보다 넓은 먼 바닥은 지도에 넣지 않음 (lp.far 를 카메라 모델로 줄임).
+        12-04 시뮬: 출발 직후 0.64-0.70 m (한 줄 9-11 mm) 의 앞 나눔 선으로 칸을 확정해 앞뒤 오차 최대 6.3 mm
 실행: 라이브러리 (runs/line_map_eval.py, test_line_map 에서 호출)
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 from dataclasses import dataclass                                                   # 파라미터 묶음
+from dataclasses import replace                                                     # 파라미터 일부 바꾸기
 import math                                                                         # 각도
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
@@ -83,9 +86,13 @@ class LineMap:
         self.ref, self.refs = None, []                                              # 지도 기준 차선 쪽 선
 
     @classmethod
-    def with_camera(cls, path, **kw):
-        """Return a LineMap using the robot camera file at path ('' = simulator camera)."""
-        return cls(cam=load_camera(path), **kw)
+    def with_camera(cls, path, px_tol=None, **kw):
+        """Return a LineMap using the robot camera file at path ('' = simulator camera), ground up to px_tol per row."""
+        cam = load_camera(path)
+        if px_tol:                                                                  # 먼 바닥 빼기 (한 줄 > px_tol)
+            lp = kw.pop("lp", None) or LineParams()
+            kw["lp"] = replace(lp, far=cam.depth_range(px_tol, lp.near, lp.far))
+        return cls(cam=cam, **kw)
 
     def lane(self, top, lines, pose):
         """Return the lane-side line (map frame) seen in this image, or None (Hough guess -> least squares)."""
