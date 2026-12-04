@@ -11,8 +11,9 @@
 - 실험 (칸을 아는 주차, /slot_parallel/start) 전용: slot_x / slot_y (칸 중심), start_y / start_yaw (출발), slot_length.
   탐색으로 goal 을 받으면 쓰지 않음 (칸 위치·크기 = 탐색이 잰 값)
 인자: robot (ROBOTS 키), slot_length, style, entry_gear, slot_x, slot_y, start_y, start_yaw, keep_lines,
-      tol_x, line_margin, search_only
-실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_real.launch.py search_only:=true
+      tol_x, line_margin, search_only, pick, max_dist (탐색 거리 상한 m, 비우면 노드 기본 0.6. 줄 끝 판정 전 안전 한도:
+      판 밖으로 나가지 않는 값을 줌), cruise_v (탐색 속도 m/s, 비우면 노드 기본 0.03)
+실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_real.launch.py search_only:=true max_dist:=1.0
       ros2 launch pinky_wall_parking_maneuver slot_parallel_real.launch.py style:=multi entry_gear:=1 keep_lines:=true
       ros2 service call /slot_search/start std_srvs/srv/Trigger
 주의: 핑키에는 명령 끊김 정지가 없음 (무선이 끊기면 마지막 속도로 계속 감). 손으로 멈출 준비
@@ -34,7 +35,8 @@ ROBOTS    = {"pinky1": (-2.2, "camera_pinky1.yaml")}                            
 NODE_ARGS = [("robot", "pinky1"), ("slot_length", "0.230"),
              ("style", "multi"), ("entry_gear", "1"), ("slot_x", "0.360"), ("slot_y", "-0.330"),
              ("start_y", "-0.160"), ("start_yaw", ""), ("keep_lines", "true"), ("tol_x", ""),
-             ("line_margin", ""), ("search_only", "false"), ("pick", "0")]          # 노드 / 장면 인자
+             ("line_margin", ""), ("search_only", "false"), ("pick", "0"),
+             ("max_dist", ""), ("cruise_v", "")]                                    # 노드 / 장면 인자
 
 
 def setup(context):
@@ -61,7 +63,8 @@ def setup(context):
                   output="screen",
                   parameters=[{"use_sim_time": False, "slot_side": 1, **lidar, "compressed": True,
                                "image_topic": "camera/image_raw/compressed", "camera_file": cam_path,
-                               "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"])}])]
+                               "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"]),
+                               **{k: float(arg[k]) for k in ("max_dist", "cruise_v") if arg[k]}}])]  # 비우면 노드 기본
     if arg["search_only"].lower() != "true":                                        # 주차 노드 (goal 을 받으면 주차)
         nodes.append(Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_node",
                           name="slot_parallel", output="screen", parameters=[params]))

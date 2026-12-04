@@ -13,6 +13,7 @@
       3. 보정된 자세로 두 격자를 지도 격자에 회전·이동 (warpAffine) 해서 센다 (선으로 보인 횟수, 보인 횟수)
       4. 보인 횟수 >= min_seen, 선 비율 >= min_ratio 인 칸 = 선 -> line_slot.fit_lines / find_slots (지도 좌표)
       오도메트리 오차는 움직인 거리만큼 쌓이므로 칸 근처 짧은 구간만 쌓고 탐색마다 새 지도로 시작한다
+      clear_ahead: 선 끝 너머 바닥을 봤고 선이 없는지 (탐색의 줄 끝 판정, row_end)
       with_camera(px_tol=...): 영상 한 줄이 바닥 px_tol 보다 넓은 먼 바닥은 지도에 넣지 않음 (lp.far 를 카메라 모델로 줄임).
         12-04 시뮬: 출발 직후 0.64-0.70 m (한 줄 9-11 mm) 의 앞 나눔 선으로 칸을 확정해 앞뒤 오차 최대 6.3 mm
 실행: 라이브러리 (runs/line_map_eval.py, test_line_map 에서 호출)
@@ -154,6 +155,17 @@ class LineMap:
         """Return the uint8 mask of map cells judged as line."""
         ok = (self.seen >= self.mp.min_seen) & (self.hit >= self.mp.min_ratio * np.maximum(self.seen, 1))
         return ok.astype(np.uint8) * 255
+
+    def clear_ahead(self, p, e, dist):
+        """Return True if the floor from map point p along unit e for dist (m) was seen (>= min_seen) with no line."""
+        k = np.arange(1, int(round(dist / self.lp.res)) + 1) * self.lp.res              # 선 끝 다음 칸부터
+        x0, _, y0, _ = self.mp.bounds
+        col = np.round((p[0] + e[0] * k - x0) / self.lp.res).astype(int)
+        row = np.round((p[1] + e[1] * k - y0) / self.lp.res).astype(int)
+        if not (len(k) and col.min() >= 0 and row.min() >= 0 and col.max() < self.size[0] and row.max() < self.size[1]):
+            return False                                                            # 지도 밖 = 못 봄
+        seen, hit = self.seen[row, col], self.hit[row, col]
+        return bool(np.all(seen >= self.mp.min_seen) and np.all(hit < self.mp.min_ratio * seen))
 
     def lines(self):
         """Return merged map-frame lines as (theta, d, s0, s1)."""

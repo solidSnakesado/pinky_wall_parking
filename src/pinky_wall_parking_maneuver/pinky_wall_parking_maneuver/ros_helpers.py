@@ -1,7 +1,7 @@
 """src/pinky_wall_parking_maneuver/pinky_wall_parking_maneuver/ros_helpers.py - 노드 공용 작은 도구 (자세 곱, 스캔 점, 경로 메시지)
 
 역할: 주차 노드들이 함께 쓰는 변환. 자세 a o b 와 그 역, 메시지 시각의 odom (기록 보간), 라이다 장착 자세 (tf),
-      LaserScan -> odom 점, 기어 목록 -> nav_msgs/Path, 속도 명령, 칸 탐색의 건너뛴 후보 로그 문장,
+      LaserScan -> odom 점, 기어 목록 -> nav_msgs/Path, 속도 명령, 칸 탐색의 건너뛴 후보 로그 문장, 영상 -> rgb,
       Ctrl+C 를 놓치지 않는 spin (시뮬 시간이 멈춰도 period 마다 깨어남, 무시된 SIGINT 복구).
 실행: 라이브러리 (slot_parallel_node 에서 호출).
 """
@@ -11,6 +11,7 @@ import math                                                                     
 import signal                                                                       # SIGINT 처리기
 
 # --- ROS 2, 외부 라이브러리 -------------------------------------------------------
+from cv_bridge import CvBridgeError                                                 # 영상 형식 오류
 from geometry_msgs.msg import PoseStamped                                           # 경로 점
 from geometry_msgs.msg import Twist                                                 # 속도 명령
 from nav_msgs.msg import Path                                                       # 경로
@@ -97,6 +98,15 @@ def skip_text(best, n_cands, diag, n_lines, cars):
             else "no candidate (" + " ".join(f"{k} {v}" for k, v in diag.items()) + ")")
     pucks = ", ".join(f"({c[0]:.3f}, {c[1]:.3f})" for c in cars)
     return f"skip: {what} | lines {n_lines} | cars [{pucks}]"
+
+
+def to_rgb(bridge, msg, compressed, logger):
+    """Return the rgb8 image of msg (CompressedImage if compressed), or None with a warning on a bad image."""
+    try:
+        return bridge.compressed_imgmsg_to_cv2(msg, "rgb8") if compressed else bridge.imgmsg_to_cv2(msg, "rgb8")
+    except CvBridgeError as exc:                                                    # 한 장 오류로 멈추지 않게
+        logger.warn(f"image: {exc}")
+        return None
 
 
 def twist(v, w):
