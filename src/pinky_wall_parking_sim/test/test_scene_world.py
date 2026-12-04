@@ -14,6 +14,7 @@ import pytest                                                                   
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_sim.scene_world import build_scene_sdf                      # 장면 -> SDF
+from pinky_wall_parking_sim.scene_world import keep_parked                          # 세워 둘 핑키 고르기
 from pinky_wall_parking_sim.scene_world import pinky_links                          # URDF 링크 변환
 from pinky_wall_parking_sim.scene_world import scene_poses                          # 출발 기준 이동
 from pinky_wall_parking_sim.slot_world import COLORS                                # 색 이름 -> RGBA
@@ -89,3 +90,10 @@ def test_board_and_line_colors():
     assert color["board"] == COLORS["black"] and color["line_0"] == COLORS["white"]
     plain = ET.fromstring(build_scene_sdf({"board": {"x": [0, 1], "y": [0, 1]}})).find("world").find("model")
     assert plain.find("link").findtext("visual/material/diffuse") == COLORS["white"]  # 기본 흰 판
+
+
+def test_keep_parked_selects_by_index():
+    scene = {"name": "s", "parked": [{"x": 0.1, "y": 0.0}, {"x": 0.2, "y": 0.0}, {"x": 0.3, "y": 0.0}]}
+    assert keep_parked(scene, "") is scene                                          # 비우면 그대로
+    assert [p["x"] for p in keep_parked(scene, "0,2")["parked"]] == [0.1, 0.3]
+    assert keep_parked(scene, "none")["parked"] == [] and len(scene["parked"]) == 3

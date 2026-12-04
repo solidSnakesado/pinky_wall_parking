@@ -6,7 +6,9 @@
   2. pinky_mujoco launch_sim.launch.py (world = 위 SDF)
      physics_config: MuJoCo 설정 YAML. 비우면 포크 기본값, 이름만 주면 이 패키지 config/ 에서 찾음
      (실물 카메라 640x480, 화각 53.5° = mujoco_real_camera.yaml)
+     start_x: 로봇 출발 x (m, 장면 좌표). 비우면 장면 YAML 의 start 그대로 (첫 칸까지 거리 바꿔 시험할 때)
      start_y: 로봇 출발 y (m, 장면 좌표). 비우면 장면 YAML 의 start 그대로 (칸 옆 거리 바꿔 시험할 때)
+     parked: 세워 둘 핑키 고르기. 비우면 장면 그대로, none = 없음, "0,2" = 장면 parked 의 0 번과 2 번만
      start_yaw: 로봇 출발 방향 (deg, 장면 좌표, + = 왼쪽). 비우면 YAML 그대로 (차선과 나란하지 않게 출발)
   3. 세워 둔 핑키 정답 위치 static tf: world -> parked_<i> (평가용)
   4. lidar_model: ideal (기본, /scan 그대로) / real_c1 (scan_realism_node: /scan -> 실물 특성 -> /scan_real,
@@ -38,6 +40,7 @@ from launch_ros.actions import Node                                             
 from pinky_mujoco.description import expand_urdf                                    # 핑키 xacro 펼치기
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_sim.scene_world import keep_parked                          # 세워 둘 핑키 고르기
 from pinky_wall_parking_sim.scene_world import load_scene                           # 장면 YAML
 from pinky_wall_parking_sim.scene_world import scene_poses                          # 세워 둔 핑키 월드 자세
 from pinky_wall_parking_sim.scene_world import write_scene_world                    # SDF 저장
@@ -49,11 +52,15 @@ LIDARS    = {"ideal": "", "real_c1": "lidar_real_c1.yaml"}                      
 DRIVES    = {"ideal": "", "real_pinky1": "drive_real_pinky1.yaml"}                  # 주행 모델 -> 지연 파일
 ARGS      = [("scene", SCENE), ("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
              ("physics_config", ""), ("start_y", ""), ("start_yaw", ""), ("lidar_model", "ideal"),
-             ("drive_model", "ideal")]
+             ("drive_model", "ideal"), ("parked", ""), ("start_x", "")]
 
 
 def setup(context):
     scene = load_scene(LaunchConfiguration("scene").perform(context))
+    scene = keep_parked(scene, LaunchConfiguration("parked").perform(context))
+    start_x = LaunchConfiguration("start_x").perform(context)                       # 비우면 YAML 그대로
+    if start_x:
+        scene.setdefault("start", {})["x"] = float(start_x)
     start_y = LaunchConfiguration("start_y").perform(context)                       # 비우면 YAML 그대로
     if start_y:
         scene.setdefault("start", {})["y"] = float(start_y)
@@ -65,7 +72,7 @@ def setup(context):
     _, parked = scene_poses(scene)
     print(f"[pinky_wall_parking_sim] scene {name}: boxes {len(scene.get('boxes', []))}, parked "
           + ", ".join(f"({x:.3f}, {y:.3f}, {math.degrees(yaw):.1f} deg)" for x, y, yaw in parked)
-          + f", start y {scene.get('start', {}).get('y', 0.0):.3f}"
+          + f", start x {scene.get('start', {}).get('x', 0.0):.3f} y {scene.get('start', {}).get('y', 0.0):.3f}"
           + f" yaw {scene.get('start', {}).get('yaw_deg', 0.0):.1f} deg, world={world}")
     pinky = os.path.join(get_package_share_directory("pinky_mujoco"), "launch", "launch_sim.launch.py")
     args  = {"world": str(world), **{k: LaunchConfiguration(k) for k in ("use_gpu", "viewer", "camera")}}

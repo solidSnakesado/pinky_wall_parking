@@ -19,6 +19,7 @@
         남은 카메라 후보는 모두 cam+lidar, 카메라 후보와 겹치지 않는 라이다 빈 공간 후보는 lidar only
         (이웃이 핑키가 아니어도 되고, 원통 위치 오차가 칸 위치에 들어가지 않음)
       - 후보 순서: check (cam+lidar > cam only > lidar) -> 카메라로 본 앞뒤 변 수 -> 로봇에서 가까운 것
+      pick_along: 후보 중 check 가 맞는 것을 차선 방향 순서로 세어 n 번째 (빈 칸이 여럿일 때 칸 고르기)
       결과 FusedSlot: 중심, 방향 (로봇 진행 방향 쪽), 길이, 폭, side (+1 = 칸이 진행 방향 오른쪽), 변별 출처 + check
       diag (dict) 를 넘기면 reason 을 채움: ok / no lane line (나란한 선 수, 가장 긴 길이) / no raw cands (나눔 선 수,
       칸 띠 안 차 수) / outside lane, car overlap, occupied (처음 후보 수, 보인 구간 안 후보 수). 차선 쪽 선을 고른 뒤의 이유에는
@@ -189,3 +190,10 @@ def fuse(lines, cars, robot, fp=None, diag=None, occ=None):
             best.append(f)
     why(diag, "ok", cands=len(best))
     return best
+
+
+def pick_along(cands, n, need):
+    """Return the n-th (1 = first) candidate with check == need along the lane direction, or None."""
+    ok = sorted((q for q in cands if q.src["check"] == need),
+                key=lambda q: q.cx * math.cos(q.yaw) + q.cy * math.sin(q.yaw))
+    return ok[n - 1] if len(ok) >= n else None
