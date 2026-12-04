@@ -6,6 +6,8 @@
         칸에 들어가는 기어 = entry_gear, 그 기어 구간은 칸 안 (차체 중심이 이웃 윗면 아래, 칸 길이 안) 에서 칸 밖까지.
         style "multi" = 움직일 때마다 기어 전환 (다점 왕복, 좁은 칸).
         style "video" = 같은 기어 안에서 조향을 바꿀 수 있고 기어 전환 <= max_changes (실제 차 영상: 후진 S 자 + 짧은 전진).
+        multi: 출차의 첫 움직임은 직진만 (first) = 주차의 마지막 움직임이 직진. 돌면서 끝나면 정지 위치 1 mm 에 방향 0.32 deg
+          (R 0.18 m) 가 달려 주행 끝 방향이 2~4 deg 틀어짐. 직진으로 끝나면 정지 위치와 무관하고 추종이 방향을 맞춤.
       정렬: 지금 자세 -> 주차 허용 범위. 움직임 길이에 방향을 0 으로 만드는 길이 (|yaw| x R) 를 더함 (마무리 정렬 왕복).
       실제 차량 조건: 칸 방향과의 각도 <= max_yaw (45 deg, 운전 교본 진입 각도).
       칸 좌표: 원점 = 칸 중심, x = 칸 길이 방향, +y = 차선 쪽, -y 끝 = 연석 선 (curb_margin 안쪽까지만).
@@ -105,10 +107,11 @@ class InSlot:
             out.append((list(zip(x[i, :m].tolist(), y[i, :m].tolist(), th[i, :m].tolist())), fo))
         return out
 
-    def search(self, start, done, timeout, max_nodes, extra=None, min_n=1):
+    def search(self, start, done, timeout, max_nodes, extra=None, min_n=1, first=None):
         """Breadth-first search from start until done(pts, fo, d, k, node) gives an end index; moves or None.
 
         Stops after max_nodes expanded nodes (same result on any PC) or the safety timeout (s).
+        first: curvatures allowed for the first move only (None = all).
         """
         k, sp, seen, video = 1.0 / self.sp.radius, self.sp, set(), self.sp.style == "video"
         q, t0 = deque([(start, 0, None, 0, self.deep(start))]), time.monotonic()    # (자세, 기어, 부모, 전환, 구간 시작 깊음)
@@ -121,7 +124,8 @@ class InSlot:
                 if (not video and d == node[1]) or (video and ch > sp.max_changes):
                     continue
                 deep0 = node[4] if d == node[1] else self.deep(node[0])             # 이 기어 구간 시작이 칸 안
-                for kk, (pts, fo) in zip(ks, self.strokes(node[0], d, ks)):         # 한 번 움직임 (조향별)
+                kn = first if first and node[2] is None else ks                     # 첫 움직임만 조향 제한
+                for kk, (pts, fo) in zip(kn, self.strokes(node[0], d, kn)):         # 한 번 움직임 (조향별)
                     i = done(pts, fo, d, kk, (node[0], d, node[2], ch, deep0))
                     if i is not None:
                         return self.chain((pts[:i + 1], d, node))
@@ -153,7 +157,8 @@ class InSlot:
             return fo if fo is not None and d == -self.sp.entry_gear and node[4] else None
         if self.hit(self.goal):
             return None
-        moves = self.search(self.goal, done, self.sp.timeout, self.sp.max_nodes)    # 출차
+        moves = self.search(self.goal, done, self.sp.timeout, self.sp.max_nodes,    # 출차 (첫 움직임 = 직진)
+                            first=None if self.sp.style == "video" else (0.0,))
         if moves is None:
             return None
         out, prev = [], self.goal                                                   # 결과, 이전 끝점
