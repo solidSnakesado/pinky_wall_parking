@@ -5,7 +5,9 @@
       직접 만든다. 로봇 = 단륜차 (dt 0.05 s, 오차 없음), 속도 0.03 m/s, 영상 = 4 주기마다 선 갱신 (0.2 s)
       - 선을 보기 전: 출발 방향 유지 (기존 탐색과 같은 w = -k_yaw x 방향)
       - 선 중심에서 70-160 mm, 선 쪽 / 반대쪽 10 deg 로 출발: 0.9 m (탐색 거리 시험값) 안에 옆 거리 목표 +- 2 mm, 방향 0.5 deg 안.
-        도는 동안 선과의 각도는 lane_deg (15 deg) 안 (넘으면 frame 이 선을 못 고름), 차체가 선 중심을 넘지 않음
+        도는 동안 선과의 각도는 lane_deg 절반 (7.5 deg) 안, 차체가 선 중심을 넘지 않음
+      - 50 mm/s + 실물 지연 (drive_lag: 지연 0.03 s, 1 차 지연 0.07 s) 이어도 선과의 각도가 lane_deg 절반 근처 (한도가 lane_deg
+        이던 때는 14.8 deg 로 여유가 없어, 선 각도·자세 오차가 더해지면 frame 이 선을 못 고름, 12-04 시뮬 BC_A_r)
       - 칸이 왼쪽에 있어도 (선이 로봇 왼쪽) 같은 옆 거리로 모임
       - 차량 조건: 늘 |w| <= v / R
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_maneuver/test/test_lane_keep.py
@@ -21,6 +23,7 @@ import pytest                                                                   
 from pinky_wall_parking_maneuver.car_path import CarParams                          # 회전 반경
 from pinky_wall_parking_maneuver.lane_keep import LaneKeep                          # 시험 대상
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 차체 반폭
+from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # lane_deg
 
 ROT, OFF = math.radians(20), (0.3, -0.1)                                            # 장면 -> 지도
 V, K_YAW, DT = 0.03, 1.5, 0.05                                                      # 탐색 속도, 방향 이득, 주기
@@ -46,17 +49,19 @@ def seg(a, b):
     return th, a[0] * n[0] + a[1] * n[1], sa, sb
 
 
-def drive(y0, yaw0_deg, lane_y=LANE_Y, dist=0.9):
-    """Drive from scene (0.255, y0, yaw0); return (keep, scene poses, w list)."""
-    keep, poses, ws = LaneKeep(V, K_YAW), [], []
+def drive(y0, yaw0_deg, lane_y=LANE_Y, dist=0.9, v=V, delay=0.0, tau=0.0):
+    """Drive from scene (0.255, y0, yaw0); return (keep, scene poses, w list). delay / tau = drive lag (s)."""
+    keep, poses, ws, cmd, wr = LaneKeep(v, K_YAW), [], [], [0.0] * round(delay / DT), 0.0
     x, y = to_map((0.255, y0))
     th = ROT + math.radians(yaw0_deg)
     line = [seg((0.255, lane_y), (0.945, lane_y))]
-    for k in range(int(dist / V / DT)):
+    for k in range(int(dist / v / DT)):
         if k % 4 == 0:
             keep.update(line, (x, y, th))
         w = keep.turn((x, y, th))
-        x, y, th = x + V * DT * math.cos(th), y + V * DT * math.sin(th), th + w * DT
+        cmd.append(w)
+        wr += (cmd.pop(0) - wr) * (DT / tau if tau else 1.0)                        # 지연된 실제 회전 속도
+        x, y, th = x + v * DT * math.cos(th), y + v * DT * math.sin(th), th + wr * DT
         poses.append(to_scene((x, y, th)))
         ws.append(w)
     return keep, poses, ws
@@ -76,9 +81,15 @@ def test_converges_to_offset(gap_mm, yaw_deg):
     assert 78.0 < offset < 80.0                                                     # 로봇 값에서 계산 (약 79 mm)
     x, y, yaw = poses[-1]
     assert abs((y - LANE_Y) * 1000 - offset) < 2.0 and abs(math.degrees(yaw)) < 0.5
-    assert max(abs(math.degrees(p[2])) for p in poses) <= max(abs(yaw_deg), 15.0) + 1e-6
+    assert max(abs(math.degrees(p[2])) for p in poses) <= max(abs(yaw_deg), FusionParams().lane_deg / 2) + 1e-6
     assert min(p[1] - LANE_Y for p in poses) > BODY_W                               # 차체가 선 중심을 넘지 않음
     assert max(abs(w) for w in ws) <= V / CarParams().turn_radius + 1e-12           # 차량 조건
+
+
+@pytest.mark.parametrize("gap_mm", [110, 140, 160])
+def test_line_kept_with_lag_at_50(gap_mm):
+    _, poses, _ = drive(LANE_Y + gap_mm / 1000, 0.0, v=0.05, delay=0.05, tau=0.07)   # 지연: 0.03 s 를 주기로 올림
+    assert max(abs(math.degrees(p[2])) for p in poses) < FusionParams().lane_deg / 2 + 0.5   # 이전 한도면 14.8 deg
 
 
 def test_lane_on_left():

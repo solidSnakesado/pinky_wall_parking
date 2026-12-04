@@ -13,7 +13,7 @@
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정
       STOP: 정지, settle 초 (기본 0 = 바로) 뒤 confirm_k 개의 중심·방향·크기 평균을 goal 로 -> DONE. max_dist 를 가도 못 찾으면 FAIL
       pick: 0 = 가장 좋은 후보 (기본), n >= 1 = 진행 방향으로 n 번째 빈 칸 (앞의 빈 칸이 먼저 보여야 셀 수 있음)
-      slot_side 는 주차 노드와 같아야 함. slot_length = 표준 칸 길이. min_scans = 영상 전에 처리할 스캔 수
+      slot_side 는 주차 노드와 같아야 함 (반대쪽 후보는 확정에 안 씀). slot_length = 표준 칸 길이. min_scans = 영상 전 스캔 수
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node 뒤 ros2 service call /slot_search/start std_srvs/srv/Trigger
 """
 
@@ -144,6 +144,8 @@ class SlotSearchNode(Node):
         self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied()), len(lines), cars, diag)
 
     def check(self, cands, n_lines, cars, diag):
+        diag["wrong_side"] = sum(c.side != self.p["slot_side"] for c in cands)     # 반대편 (차로 쪽) 후보 수
+        cands = [c for c in cands if c.side == self.p["slot_side"]]                 # 반대편 칸은 확정에 안 씀
         best = cands[0] if cands else None
         if self.p["pick"] > 0:                                                      # 진행 방향으로 n 번째 빈 칸
             best = pick_along(cands, self.p["pick"], self.p["need"])
@@ -178,8 +180,6 @@ class SlotSearchNode(Node):
         cx, cy = float(np.mean([s.cx for s in h])), float(np.mean([s.cy for s in h]))
         yaw = math.atan2(np.mean([math.sin(s.yaw) for s in h]), np.mean([math.cos(s.yaw) for s in h]))
         side = h[-1].side
-        if side != self.p["slot_side"]:
-            self.get_logger().warn(f"slot side {side} != slot_side {self.p['slot_side']} (parking node)")
         rel, (cx, cy, yaw) = (cx, cy), compose(self.start, (cx, cy, yaw))           # 출발 기준 -> odom
         size = (float(np.mean([s.length for s in h])), float(np.mean([s.width for s in h])))
         cars = [compose(self.start, (*c, 0.0))[:2] for c in self.track.pucks()]     # 탐색 중 본 이웃 차 (odom)
