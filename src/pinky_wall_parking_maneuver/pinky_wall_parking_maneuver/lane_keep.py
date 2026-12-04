@@ -7,8 +7,9 @@
       - 목표 옆 거리 offset = 차체 반폭 + 회전 때 모서리가 밖으로 나가는 양 + 장애물 여유 (ObsParams, CarParams, 로봇 값).
         모서리 = 최소 회전 반경 R 로 칸 반대쪽으로 꺾을 때 차체 앞·뒤 끝 모서리 (주차 첫 움직임이 그렇게 꺾음, 12-04 시뮬:
         65 mm 에서 뒷모서리가 칸 줄 띠에 들어감). 선에 가까울수록 앞 카메라가 칸 앞부분을 일찍 봄
-      - 조향: 목표 방향 = 선 방향 + 옆 오차를 줄이는 각 atan (옆 오차 / R), 그 각은 lane_deg 안 (더 돌면 frame 이 그 선을
-        차선 쪽 선으로 안 고름). w = v x (방향 오차 / lookahead), |w| <= v / R (차량 조건, car_path 추종과 같은 법칙)
+      - 조향: 목표 방향 = 선 방향 + 옆 오차를 줄이는 각 atan (옆 오차 / R), 그 각은 lane_deg 의 절반 안 (lane_deg 를 넘어
+        돌면 frame 이 그 선을 차선 쪽 선으로 안 고름. 한도 = lane_deg 이면 약 15 deg 까지 돌아 여유가 없고, 선 각도·자세
+        오차가 더해져 선을 잃음, 12-04 시뮬 50 mm/s BC_A_r -> 절반 = 오차 여유). w = v x (방향 오차 / lookahead), |w| <= v / R
       - 선을 보기 전: 출발 방향 유지 (w = -k_yaw x 출발 기준 방향, 기존 탐색과 같음)
       자세는 모두 탐색 노드의 출발 기준 (선 지도와 같은 좌표)
 실행: 라이브러리 (slot_search_node 에서 호출, test_lane_keep)
@@ -39,7 +40,7 @@ class LaneKeep:
         swing = math.hypot(r, max(-op.body_x[0], op.body_x[1])) - r                 # 모서리가 옆면보다 나가는 양
         self.offset = op.body_w + swing + op.margin                                 # 선 중심 -> 로봇 중심 목표 (m)
         self.cp     = cp                                                            # 회전 반경 R, 앞보기
-        self.max_a  = math.radians(self.fp.lane_deg)                                # 선과의 각도 한도 (선을 잃지 않게)
+        self.max_a  = math.radians(self.fp.lane_deg) / 2                            # 선과의 각도 한도 (절반 = 오차 여유)
         self.line   = None                                                          # (선 방향 rad, 칸 쪽 법선, 목표 t)
         self.seen   = None                                                          # 처음 본 로봇 -> 선 거리 (m)
 
