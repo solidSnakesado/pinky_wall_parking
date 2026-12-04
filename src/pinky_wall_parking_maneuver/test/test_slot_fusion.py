@@ -12,6 +12,8 @@
       - 차선 쪽 선이 6 mm 떨어진 긴 조각 + 로봇 쪽 짧은 조각으로 나뉘어도 한 선으로 묶어 빈 칸을 찾음
       - diag 이유: ok / no lane line / no raw cands / outside lane / car overlap
       - 차선 쪽 선과 연석 선 끝을 잇는 기울어진 가짜 선 (시뮬 로그, 약 -23 deg) 이 있어도 차선 쪽 선을 고름
+      - pick_along: 세 칸이 모두 비면 차선 방향 순서로 1·2·3 번째 = 앞·가운데·뒤 칸, 4 번째는 없음.
+        앞 칸에 물체가 있으면 1 번째 = 가운데 칸
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_maneuver/test/test_slot_fusion.py
 """
 
@@ -20,6 +22,7 @@ import math                                                                     
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 시험 대상
+from pinky_wall_parking_maneuver.slot_fusion import pick_along                      # n 번째 빈 칸
 
 ROT, OFF = math.radians(20), (0.3, -0.1)                                            # 장면 -> 지도
 EMPTY, CARS = (0.600, -0.200), [(0.370, -0.200), (0.830, -0.200)]                   # 빈 칸 중심, 차 중심 (장면)
@@ -122,3 +125,14 @@ def test_slanted_fake_line_is_not_lane():
         d = {}
         f = run([fake, LANE, CURB, div(0.485), div(0.715)], x=x, diag=d)
         assert f and err(f[0])[0] < 0.001 and abs(d.get("lane_deg", 0.0)) < 0.1
+
+
+def test_pick_along_counts_free_slots_in_lane_order():
+    lines, robot = [LANE, CURB] + [div(x) for x in (0.255, 0.485, 0.715, 0.945)], to_map((0.3, 0.0)) + (ROT,)
+
+    def along(occ, n):
+        f = pick_along(fuse(lines, [], robot, occ=occ), n, "cam+lidar")             # 칸 중심 (장면 x)
+        return f and math.cos(ROT) * (f.cx - OFF[0]) + math.sin(ROT) * (f.cy - OFF[1])
+    free = [to_map((2.0, 2.0))]                                                     # 칸 밖의 라이다 점 (세 칸 모두 빔)
+    assert [round(along(free, n), 3) for n in (1, 2, 3)] == [0.370, 0.600, 0.830] and along(free, 4) is None
+    assert round(along([to_map((0.370, -0.200))], 1), 3) == 0.600                   # 앞 칸에 물체

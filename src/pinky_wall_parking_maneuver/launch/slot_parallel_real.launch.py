@@ -34,7 +34,7 @@ ROBOTS    = {"pinky1": (-2.2, "camera_pinky1.yaml")}                            
 NODE_ARGS = [("robot", "pinky1"), ("slot_length", "0.230"),
              ("style", "multi"), ("entry_gear", "1"), ("slot_x", "0.360"), ("slot_y", "-0.330"),
              ("start_y", "-0.160"), ("start_yaw", ""), ("keep_lines", "true"), ("tol_x", ""),
-             ("line_margin", ""), ("search_only", "false")]                         # 노드 / 장면 인자
+             ("line_margin", ""), ("search_only", "false"), ("pick", "0")]          # 노드 / 장면 인자
 
 
 def setup(context):
@@ -61,7 +61,7 @@ def setup(context):
                   output="screen",
                   parameters=[{"use_sim_time": False, "slot_side": 1, **lidar, "compressed": True,
                                "image_topic": "camera/image_raw/compressed", "camera_file": cam_path,
-                               "slot_length": float(arg["slot_length"])}])]
+                               "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"])}])]
     if arg["search_only"].lower() != "true":                                        # 주차 노드 (goal 을 받으면 주차)
         nodes.append(Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_node",
                           name="slot_parallel", output="screen", parameters=[params]))

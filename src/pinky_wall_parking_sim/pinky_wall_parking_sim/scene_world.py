@@ -123,6 +123,14 @@ def load_scene(path):
     return yaml.safe_load(Path(path).expanduser().read_text())
 
 
+def keep_parked(scene, spec):
+    """Return the scene with only the parked Pinkys in spec ("" = all, "none", or indices like "0,2")."""
+    if not spec.strip():
+        return scene
+    keep = [] if spec.strip() == "none" else [int(k) for k in spec.split(",")]
+    return {**scene, "parked": [scene.get("parked", [])[k] for k in keep]}
+
+
 def scene_poses(scene):
     """장면 -> (장면 -> 월드 변환 자세, 세워 둔 핑키 월드 자세 목록). 로봇 출발 = 월드 원점."""
     s     = scene.get("start", {})

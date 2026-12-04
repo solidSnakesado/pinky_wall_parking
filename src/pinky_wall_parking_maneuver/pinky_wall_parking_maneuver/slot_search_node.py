@@ -12,6 +12,7 @@
         - 카메라: LineMap.add (영상, 자세, 이웃 차 상자 + 라이다가 본 물체 자리) -> 지도 선 -> fuse -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정
       STOP: 정지, settle 초 (기본 0 = 바로) 뒤 confirm_k 개의 중심·방향·크기 평균을 goal 로 -> DONE. max_dist 를 가도 못 찾으면 FAIL
+      pick: 0 = 가장 좋은 후보 (기본), n >= 1 = 진행 방향으로 n 번째 빈 칸 (앞의 빈 칸이 먼저 보여야 셀 수 있음)
       slot_side 는 주차 노드와 같아야 함. slot_length = 표준 칸 길이. min_scans = 영상 전에 처리할 스캔 수
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node 뒤 ros2 service call /slot_search/start std_srvs/srv/Trigger
 """
@@ -55,6 +56,7 @@ from pinky_wall_parking_maneuver.ros_helpers import stamp                       
 from pinky_wall_parking_maneuver.ros_helpers import twist                           # 속도 메시지
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 칸 융합
 from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
+from pinky_wall_parking_maneuver.slot_fusion import pick_along                      # n 번째 빈 칸
 from pinky_wall_parking_maneuver.slot_goal import GoalSender                        # 주차 노드로 넘기기
 from pinky_wall_parking_maneuver.t_parking_node import yaw_of                       # 쿼터니언 -> yaw
 
@@ -67,7 +69,8 @@ class SlotSearchNode(Node):
             ("image_topic", "camera/image_raw"), ("compressed", False), ("image_period", 0.2),
             ("cruise_v", 0.03), ("k_yaw", 1.5), ("max_dist", 0.6), ("need", "cam+lidar"),
             ("confirm_k", 6), ("confirm_tol", 0.005), ("slot_side", 1), ("settle", 0.0), ("min_scans", 3),
-            ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("slot_length", 0.230), ("camera_file", ""))}
+            ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("slot_length", 0.230), ("camera_file", ""),
+            ("pick", 0))}
         self.op, self.fp, self.bridge = ObsParams(), FusionParams(length=p["slot_length"]), CvBridge()
         self.phase, self.odom, self.lidar, self.start = "IDLE", None, None, None    # 상태, odom, 라이다 tf, 출발
         self.map, self.track, self.hits, self.img_t = None, None, [], -1e9          # 지도, 원통, 연속 후보, 영상 시각
@@ -137,6 +140,8 @@ class SlotSearchNode(Node):
 
     def check(self, cands, n_lines, cars, diag):
         best = cands[0] if cands else None
+        if self.p["pick"] > 0:                                                      # 진행 방향으로 n 번째 빈 칸
+            best = pick_along(cands, self.p["pick"], self.p["need"])
         if best is None or best.src["check"] != self.p["need"]:
             if self.now() - self.dbg_t >= 1.0:                                      # 진단: 확정에 못 쓰는 경우 (1 초 1 번)
                 self.dbg_t = self.now()
