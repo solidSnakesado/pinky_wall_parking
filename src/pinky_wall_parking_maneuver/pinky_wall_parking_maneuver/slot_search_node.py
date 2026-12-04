@@ -11,7 +11,7 @@
         - 라이다: 스캔 -> LidarView (원통 = 이웃 차 중심, 모든 점 격자 = 물체가 있는 곳, 모양 무관 -> 찬 칸은 후보에서 뺌)
         - 카메라: LineMap.add (영상, 자세, 이웃 차 상자 + 라이다가 본 물체 자리) -> 지도 선 -> fuse -> 첫 후보가 need 출처 (기본 cam+lidar) 이고
           최근 confirm_k 개 후보가 모두 평균에서 confirm_tol 안이면 확정
-      STOP: 정지, settle 초 (기본 0 = 바로) 뒤 confirm_k 개의 중심·방향·크기 평균을 goal 로 -> DONE. max_dist 를 가도 못 찾으면 FAIL
+      STOP: 정지, settle 초 (기본 0 = 바로) 뒤 confirm_k 개 평균을 goal 로 -> DONE. 줄 끝 (row_end) / max_dist 면 정지 + FAIL
       pick: 0 = 가장 좋은 후보 (기본), n >= 1 = 진행 방향으로 n 번째 빈 칸 (앞의 빈 칸이 먼저 보여야 셀 수 있음)
       slot_side 는 주차 노드와 같아야 함 (반대쪽 후보는 확정에 안 씀). slot_length = 표준 칸 길이. min_scans = 영상 전 스캔 수
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node 뒤 ros2 service call /slot_search/start std_srvs/srv/Trigger
@@ -23,7 +23,6 @@ import math                                                                     
 
 # --- ROS 2, 외부 라이브러리 -------------------------------------------------------
 from cv_bridge import CvBridge                                                      # 영상 변환
-from cv_bridge import CvBridgeError                                                 # 영상 형식 오류
 from geometry_msgs.msg import Twist                                                 # 속도 명령
 from nav_msgs.msg import Odometry                                                   # odom
 import numpy as np                                                                  # 평균
@@ -55,7 +54,9 @@ from pinky_wall_parking_maneuver.ros_helpers import scan_points                 
 from pinky_wall_parking_maneuver.ros_helpers import skip_text                       # 확정에 못 쓰는 후보 로그
 from pinky_wall_parking_maneuver.ros_helpers import spin                            # Ctrl+C, launch 종료 처리 spin
 from pinky_wall_parking_maneuver.ros_helpers import stamp                           # 메시지 시각
+from pinky_wall_parking_maneuver.ros_helpers import to_rgb                          # 영상 -> rgb
 from pinky_wall_parking_maneuver.ros_helpers import twist                           # 속도 메시지
+from pinky_wall_parking_maneuver.row_end import row_end                             # 줄 끝 판정
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 칸 융합
 from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
 from pinky_wall_parking_maneuver.slot_fusion import pick_along                      # n 번째 빈 칸
@@ -108,7 +109,7 @@ class SlotSearchNode(Node):
         if self.odom is None or self.phase == "CRUISE":
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
-        self.start, self.track, self.hits, self.scans = self.odom, LidarView(self.op), [], 0
+        self.start, self.track, self.hits, self.scans, self.end = self.odom, LidarView(self.op), [], 0, None
         self.map = LineMap.with_camera(self.p["camera_file"], self.p["confirm_tol"])  # 한 줄 <= confirm_tol 인 바닥만
         self.keep = LaneKeep(self.p["cruise_v"], self.p["k_yaw"], self.fp)          # 선 기준 주행 (새 선)
         self.set_phase("CRUISE")
@@ -130,11 +131,8 @@ class SlotSearchNode(Node):
                 or self.now() - self.img_t < self.p["image_period"]):
             return
         self.img_t, odom = self.now(), relative(self.start, pose_at(self.hist, stamp(msg), self.odom))
-        try:
-            rgb = (self.bridge.compressed_imgmsg_to_cv2(msg, "rgb8") if self.p["compressed"]
-                   else self.bridge.imgmsg_to_cv2(msg, "rgb8"))
-        except CvBridgeError as exc:                                                # 한 장 오류로 멈추지 않게
-            return self.get_logger().warn(f"image: {exc}")
+        if (rgb := to_rgb(self.bridge, msg, self.p["compressed"], self.get_logger())) is None:
+            return
         (hl, hw, _), cars = body_half(self.op), self.track.pucks()                  # 차체 반치수, 이웃 차 중심 (출발 기준)
         boxes = [(*relative(odom, (*c, 0.0))[:2], 0.0, hl, hw) for c in cars]       # 로봇 기준 상자 (방향 = 진행 방향)
         self.map.add(rgb, odom, boxes + self.track.occluders(odom))                 # + 라이다가 본 물체와 그 뒤 (가림)
@@ -142,6 +140,7 @@ class SlotSearchNode(Node):
         if self.keep.update(lines, odom):                                           # 처음 고른 차선 쪽 선
             self.get_logger().info(self.keep.text(odom))
         self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied()), len(lines), cars, diag)
+        self.end = row_end(lines, odom, self.fp, self.map)                          # 줄 끝, 빈 칸 없음 (타이머가 멈춤)
 
     def check(self, cands, n_lines, cars, diag):
         diag["wrong_side"] = sum(c.side != self.p["slot_side"] for c in cands)     # 반대편 (차로 쪽) 후보 수
@@ -165,8 +164,9 @@ class SlotSearchNode(Node):
 
     def on_timer(self):
         if self.phase == "CRUISE":
-            if math.hypot(self.odom[0] - self.start[0], self.odom[1] - self.start[1]) > self.p["max_dist"]:
+            if self.end or math.hypot(self.odom[0] - self.start[0], self.odom[1] - self.start[1]) > self.p["max_dist"]:
                 self.cmd_pub.publish(twist(0.0, 0.0))
+                self.get_logger().info(self.end or f"max_dist {self.p['max_dist']} m: no slot confirmed")
                 return self.set_phase("FAIL")
             w = self.keep.turn(relative(self.start, self.odom))                     # 선 기준 (선 전: 출발 방향 유지)
             self.cmd_pub.publish(twist(self.p["cruise_v"], w))
@@ -179,12 +179,11 @@ class SlotSearchNode(Node):
         h = self.hits
         cx, cy = float(np.mean([s.cx for s in h])), float(np.mean([s.cy for s in h]))
         yaw = math.atan2(np.mean([math.sin(s.yaw) for s in h]), np.mean([math.cos(s.yaw) for s in h]))
-        side = h[-1].side
         rel, (cx, cy, yaw) = (cx, cy), compose(self.start, (cx, cy, yaw))           # 출발 기준 -> odom
         size = (float(np.mean([s.length for s in h])), float(np.mean([s.width for s in h])))
         cars = [compose(self.start, (*c, 0.0))[:2] for c in self.track.pucks()]     # 탐색 중 본 이웃 차 (odom)
         self.sender.send((cx, cy, yaw), size, cars, self.get_clock().now().to_msg())
-        self.get_logger().info(f"goal slot ({cx:.3f}, {cy:.3f}, {math.degrees(yaw):.1f} deg, side {side}), "
+        self.get_logger().info(f"goal slot ({cx:.3f}, {cy:.3f}, {math.degrees(yaw):.1f} deg, side {h[-1].side}), "
                                f"from start ({rel[0]:.3f}, {rel[1]:.3f}), length {size[0]:.3f}, "
                                f"width {size[1]:.3f}, cars {len(cars)}, {h[-1].src}")
         self.set_phase("DONE")
