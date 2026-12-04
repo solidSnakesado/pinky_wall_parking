@@ -11,8 +11,9 @@
 - 실험 (칸을 아는 주차, /slot_parallel/start) 전용: slot_x / slot_y (칸 중심), start_y / start_yaw (출발), slot_length.
   탐색으로 goal 을 받으면 쓰지 않음 (칸 위치·크기 = 탐색이 잰 값)
 인자: robot (ROBOTS 키), slot_length, style, entry_gear, slot_x, slot_y, start_y, start_yaw, keep_lines,
-      tol_x, line_margin, search_only, pick, max_dist (탐색 거리 상한 m, 비우면 노드 기본 0.6. 줄 끝 판정 전 안전 한도:
-      판 밖으로 나가지 않는 값을 줌), cruise_v (탐색 속도 m/s, 비우면 노드 기본 0.03)
+      tol_x, line_margin (keep_lines 칸 선 여유 m, 기본 0.006 = 시뮬 시험 값), search_only, pick,
+      max_dist (탐색 거리 상한 m, 비우면 노드 기본 0.6. 줄 끝 판정 전 안전 한도: 판 밖으로 나가지 않는 값을 줌),
+      cruise_v (탐색 속도 m/s, 비우면 노드 기본 0.03)
 실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_real.launch.py search_only:=true max_dist:=1.0
       ros2 launch pinky_wall_parking_maneuver slot_parallel_real.launch.py style:=multi entry_gear:=1 keep_lines:=true
       ros2 service call /slot_search/start std_srvs/srv/Trigger
@@ -35,7 +36,7 @@ ROBOTS    = {"pinky1": (-2.2, "camera_pinky1.yaml")}                            
 NODE_ARGS = [("robot", "pinky1"), ("slot_length", "0.230"),
              ("style", "multi"), ("entry_gear", "1"), ("slot_x", "0.360"), ("slot_y", "-0.330"),
              ("start_y", "-0.160"), ("start_yaw", ""), ("keep_lines", "true"), ("tol_x", ""),
-             ("line_margin", ""), ("search_only", "false"), ("pick", "0"),
+             ("line_margin", "0.006"), ("search_only", "false"), ("pick", "0"),
              ("max_dist", ""), ("cruise_v", "")]                                    # 노드 / 장면 인자
 
 
