@@ -1,10 +1,10 @@
 """src/pinky_wall_parking_maneuver/test/test_lane_keep.py - lane_keep (선 기준 주행) 단위 시험
 
-역할: 탐색 주행이 차선 쪽 선과 나란히, 목표 옆 거리 (차체 반폭 + 여유 = 65 mm) 로 모이는지 확인한다.
+역할: 탐색 주행이 차선 쪽 선과 나란히, 목표 옆 거리 (차체 반폭 + 회전 때 모서리 + 여유 = 약 79 mm) 로 모이는지 확인한다.
 방법: 장면 (차선 쪽 선 y -0.140, x 0.255 ~ 0.945) 을 지도 좌표로 돌리고 옮겨 (20 deg + (0.3, -0.1)) 선을 (theta, d, s0, s1) 로
       직접 만든다. 로봇 = 단륜차 (dt 0.05 s, 오차 없음), 속도 0.03 m/s, 영상 = 4 주기마다 선 갱신 (0.2 s)
       - 선을 보기 전: 출발 방향 유지 (기존 탐색과 같은 w = -k_yaw x 방향)
-      - 선 중심에서 70-160 mm, 선 쪽 / 반대쪽 10 deg 로 출발: 0.9 m (탐색 거리 시험값) 안에 옆 거리 65 +- 2 mm, 방향 0.5 deg 안.
+      - 선 중심에서 70-160 mm, 선 쪽 / 반대쪽 10 deg 로 출발: 0.9 m (탐색 거리 시험값) 안에 옆 거리 목표 +- 2 mm, 방향 0.5 deg 안.
         도는 동안 선과의 각도는 lane_deg (15 deg) 안 (넘으면 frame 이 선을 못 고름), 차체가 선 중심을 넘지 않음
       - 칸이 왼쪽에 있어도 (선이 로봇 왼쪽) 같은 옆 거리로 모임
       - 차량 조건: 늘 |w| <= v / R
@@ -73,7 +73,7 @@ def test_heading_hold_before_line():
 def test_converges_to_offset(gap_mm, yaw_deg):
     keep, poses, ws = drive(LANE_Y + gap_mm / 1000, yaw_deg)
     offset = keep.offset * 1000
-    assert offset == pytest.approx((BODY_W + ObsParams().margin) * 1000)            # 로봇 값에서 계산 (65 mm)
+    assert 78.0 < offset < 80.0                                                     # 로봇 값에서 계산 (약 79 mm)
     x, y, yaw = poses[-1]
     assert abs((y - LANE_Y) * 1000 - offset) < 2.0 and abs(math.degrees(yaw)) < 0.5
     assert max(abs(math.degrees(p[2])) for p in poses) <= max(abs(yaw_deg), 15.0) + 1e-6
@@ -91,4 +91,4 @@ def test_log_text():
     pose = to_map((0.255, 0.0)) + (ROT,)
     assert keep.update([seg((0.255, LANE_Y), (0.945, LANE_Y))], pose)               # 처음 고른 선 = True
     assert not keep.update([seg((0.255, LANE_Y), (0.945, LANE_Y))], pose)
-    assert keep.text(pose) == "lane keep: line 140.0 mm, +0.0 deg, target 65 mm"
+    assert keep.text(pose) == "lane keep: line 140.0 mm, +0.0 deg, target 79 mm"
