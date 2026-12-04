@@ -10,6 +10,7 @@
      start_y: 로봇 출발 y (m, 장면 좌표). 비우면 장면 YAML 의 start 그대로 (칸 옆 거리 바꿔 시험할 때)
      parked: 세워 둘 핑키 고르기. 비우면 장면 그대로, none = 없음, "0,2" = 장면 parked 의 0 번과 2 번만
      start_yaw: 로봇 출발 방향 (deg, 장면 좌표, + = 왼쪽). 비우면 YAML 그대로 (차선과 나란하지 않게 출발)
+     rtf: 배속 (시뮬 초 / 실제 초, 기본 1). 시뮬 시각·주기·지연은 그대로, PC 가 못 따라가면 낼 수 있는 만큼만 (로그에 표시)
   3. 세워 둔 핑키 정답 위치 static tf: world -> parked_<i> (평가용)
   4. lidar_model: ideal (기본, /scan 그대로) / real_c1 (scan_realism_node: /scan -> 실물 특성 -> /scan_real,
      값 = config/lidar_real_c1.yaml). 처리 노드는 scan:=/scan_real 로 remap
@@ -52,7 +53,7 @@ LIDARS    = {"ideal": "", "real_c1": "lidar_real_c1.yaml"}                      
 DRIVES    = {"ideal": "", "real_pinky1": "drive_real_pinky1.yaml"}                  # 주행 모델 -> 지연 파일
 ARGS      = [("scene", SCENE), ("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
              ("physics_config", ""), ("start_y", ""), ("start_yaw", ""), ("lidar_model", "ideal"),
-             ("drive_model", "ideal"), ("parked", ""), ("start_x", "")]
+             ("drive_model", "ideal"), ("parked", ""), ("start_x", ""), ("rtf", "1.0")]
 
 
 def setup(context):
@@ -75,7 +76,7 @@ def setup(context):
           + f", start x {scene.get('start', {}).get('x', 0.0):.3f} y {scene.get('start', {}).get('y', 0.0):.3f}"
           + f" yaw {scene.get('start', {}).get('yaw_deg', 0.0):.1f} deg, world={world}")
     pinky = os.path.join(get_package_share_directory("pinky_mujoco"), "launch", "launch_sim.launch.py")
-    args  = {"world": str(world), **{k: LaunchConfiguration(k) for k in ("use_gpu", "viewer", "camera")}}
+    args  = {"world": str(world), **{k: LaunchConfiguration(k) for k in ("use_gpu", "viewer", "camera", "rtf")}}
     cfg   = LaunchConfiguration("physics_config").perform(context)                  # 비우면 포크 기본 설정
     if cfg and not os.path.isabs(cfg):                                              # 이름만 주면 이 패키지 config/
         cfg = os.path.join(CONFIG, cfg)

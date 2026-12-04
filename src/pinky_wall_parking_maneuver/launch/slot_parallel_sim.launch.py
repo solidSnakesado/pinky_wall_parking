@@ -15,7 +15,7 @@
   slot_yaw_deg = -start_yaw) 를 넘김
 인자: scene (config 파일 이름), slot_length, style (multi / video), entry_gear (-1 후진 / +1 전진 진입), slot_x, slot_y,
       start_x (로봇 출발 x m, 장면 좌표, 비우면 0), start_y, start_yaw, keep_lines (true = 칸 선 넘지 않기),
-      use_gpu, viewer, camera, physics_config,
+      use_gpu, viewer, camera, physics_config, rtf (배속, 기본 1 = 실시간. 2 = 시뮬 2 배 빠르게, scene_sim 참고),
       lidar_model (ideal = /scan 그대로 / real_c1 = 실물 특성 /scan_real + 노드 laser yaw -2.2°, 근거리 보정),
       parked (세워 둘 핑키: 비우면 장면 그대로 / none / 장면 parked 의 번호 "0,2"),
       pick (0 = 가장 좋은 후보 / n = 진행 방향으로 n 번째 빈 칸), max_dist (탐색 거리 한도 m, 비우면 노드 기본),
@@ -57,7 +57,7 @@ from launch_ros.actions import Node                                             
 
 SIM_ARGS  = [("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
              ("physics_config", ""), ("lidar_model", "ideal"),                      # 시뮬로 넘기는 인자
-             ("drive_model", "ideal"), ("parked", "")]
+             ("drive_model", "ideal"), ("parked", ""), ("rtf", "1.0")]
 LIDARS    = {"ideal": ("/scan", 0.0, False),                                        # 시뮬 모델 -> (스캔, yaw, 근거리)
              "real_c1": ("/scan_real", -2.2, True)}                                 # 짝을 launch 에서 고정
 DRIVES    = {"ideal": "cmd_vel", "real_pinky1": "/cmd_vel_cmd"}                     # 시뮬 모델 -> 노드 명령 토픽
