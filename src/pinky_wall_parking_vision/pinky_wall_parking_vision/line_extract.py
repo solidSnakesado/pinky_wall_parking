@@ -24,12 +24,17 @@
            이웃 차 칸을 채우는 바닥 밝기 = 로봇 바로 앞 주행 경로 (앞 ref_x, 좌우 ref_y) 의 중간 밝기 (비어 있으면 보인 칸 전체)
       mode color: 채도 높은 파란 픽셀 (line_slot.line_mask, 이전 방식, 비교용)
       이웃 차 (boxes, 라이다 OBB) 가 덮는 픽셀은 두 방식 모두 뺀다 (line_slot.occluder_mask)
+      4. 영상 좌우 끝 띠 (edge_px) 안에만 있고 화면 테두리 방향 (바닥에서 약 +-28 deg) 과 edge_deg 안으로 나란한 조각은 버림
+         (drop_border_streaks): 실물 1호기 (2026-12-07 AC_B_f 1, 2 회차) 에서 화면 끝의 조명 반사 + 주변 어두움 (비네팅) 이
+         밝기 3~6 단계의 약한 밝은 둔덕을 만들어, 극성이 bright 로 바뀐 장에서 비스듬한 가짜 선이 되어 탐색이 칸 쪽으로 꺾임.
+         끝 띠를 통째로 버리면 화면 끝으로 들어오는 진짜 칸 선 (차선 쪽, 연석) 까지 잘려 테두리와 나란한 조각만 버림
       영상은 맨 앞에서 cam.rectify 로 렌즈 왜곡을 편다 (실물 보정 파일, 시뮬 카메라는 그대로)
 실행: 라이브러리 (line_map.LineMap.add, test_line_extract / test_line_slot 에서 호출)
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 from dataclasses import dataclass                                                   # 파라미터 묶음
+import math                                                                         # 각도
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import cv2                                                                          # 색 변환, 형태 필터
@@ -58,6 +63,10 @@ class ExtractParams:
     peak_pct: float = 90.0                                                          # 가장 뚜렷한 선 대비 (잡음 넘는 칸 백분위)
     edge: float = 0.5                                                               # 경계 판정: 바닥 계단 / 띠 대비
     score_len: float = 0.10                                                         # 극성 판단: 긴 띠 최소 길이 (m)
+    edge_px: int = 64                                                               # 영상 좌우 끝 띠 폭 (px, 0 = 끔)
+    edge_in: float = 0.9                                                            # 조각이 끝 띠 안에 든 비율 이상이면
+    edge_deg: float = 10.0                                                          # 화면 테두리 방향과 이 각도 안이면 버림
+    edge_len: float = 0.05                                                          # 그 방향 길이 이상, 폭의 3 배 이상 (m)
 
 
 def stripes(gray, hidden, op, kernel, xp):
@@ -100,6 +109,38 @@ def long_stripes(mask, min_cells):
     return int(ext[ext >= min_cells].sum())
 
 
+def border_dirs(cam, lp):
+    """Return the ground directions (rad, base) of the left and right image borders (bottom -> 40 % height)."""
+    out = []
+    for u in (0.0, cam.size[0] - 1.0):
+        g, _ = cam.ground(np.array([u, u]), np.array([cam.size[1] - 1.0, 0.4 * cam.size[1]]))
+        out.append(math.atan2(g[1, 1] - g[0, 1], g[1, 0] - g[0, 0]))
+    return out
+
+
+def drop_border_streaks(top, cam, lp, xp):
+    """Return top without pieces that lie in the left / right image border strips and run along the border."""
+    if xp.edge_px <= 0:
+        return top
+    strip = np.zeros((cam.size[1], cam.size[0]), np.uint8)
+    strip[:, :xp.edge_px], strip[:, -xp.edge_px:] = 255, 255                        # 좌우 끝 띠 (영상)
+    inside = top_view(strip, cam, lp) > 0                                           # 끝 띠 (바닥 격자)
+    n, lab = cv2.connectedComponents((top > 0).astype(np.uint8), connectivity=8)
+    total, part = np.bincount(lab.ravel(), minlength=n), np.bincount(lab[inside], minlength=n)
+    dirs, out = border_dirs(cam, lp), top.copy()
+    for i in range(1, n):
+        if total[i] < 3 or part[i] < xp.edge_in * total[i]:                         # 띠 밖으로 뻗은 조각 = 진짜 선
+            continue
+        r, q = np.nonzero(lab == i)
+        pts = np.column_stack([q, r]).astype(float)
+        e = np.linalg.eigh(np.cov((pts - pts.mean(axis=0)).T))[1][:, 1]            # 조각 주성분 방향 (격자 = 바닥)
+        ang, a, w = math.atan2(e[1], e[0]), pts @ e, pts @ [-e[1], e[0]]
+        long_ = np.ptp(a) * lp.res >= xp.edge_len and np.ptp(a) >= 3 * np.ptp(w)    # 짧고 뭉툭한 조각 = 선 끝 (방향 불확실)
+        if long_ and min(abs(math.remainder(ang - b, math.pi)) for b in dirs) < math.radians(xp.edge_deg):
+            out[lab == i] = 0                                                       # 테두리를 따라 생긴 가짜 선
+    return out
+
+
 def line_top(rgb, occ, cam, lp, xp):
     """Return the uint8 top-view mask (255 = line cell) of one RGB image; occ = pixels covered by neighbor cars."""
     rgb = cam.rectify(rgb)                                                          # 렌즈 왜곡 펴기 (없으면 그대로)
@@ -128,14 +169,14 @@ def line_top(rgb, occ, cam, lp, xp):
             "bright": stripes(gray, hidden, cv2.MORPH_OPEN, kernel, xp)}            # 극성 -> (응답, 잡음 기준)
     if xp.polarity == "both":
         (dark, fd), (bright, fb) = hats["dark"], hats["bright"]
-        return cut(np.maximum(dark, bright), max(fd, fb), hidden, xp)
+        return drop_border_streaks(cut(np.maximum(dark, bright), max(fd, fb), hidden, xp), cam, lp, xp)
     if xp.polarity != "auto":
-        return cut(*hats[xp.polarity], hidden, xp)
+        return drop_border_streaks(cut(*hats[xp.polarity], hidden, xp), cam, lp, xp)
     tops = {pol: cut(hat, floor, hidden, xp) for pol, (hat, floor) in hats.items()}
     score = {pol: long_stripes(top, int(xp.score_len / lp.res)) for pol, top in tops.items()}
     if score["dark"] == score["bright"]:                                            # 긴 띠 없음 (또는 같음): 대비 큰 쪽
         score = {pol: peak(hat, floor, hidden, xp) for pol, (hat, floor) in hats.items()}
-    return tops[max(score, key=score.get)]                                          # 긴 띠가 많은 쪽 = 선
+    return drop_border_streaks(tops[max(score, key=score.get)], cam, lp, xp)       # 긴 띠가 많은 쪽 = 선
 
 
 def detect(rgb, cam=None, lp=None, boxes=None, xp=None):
