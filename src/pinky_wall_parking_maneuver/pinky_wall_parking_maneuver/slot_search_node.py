@@ -3,7 +3,8 @@
 역할: 차선을 따라 저속 직진하며 카메라 칸 선 지도 (line_map) 와 라이다 앞뒤 차 (원통) 를 쌓고, slot_fusion 으로 빈 칸을
       확정하면 정지해서 주차 노드 (slot_parallel_node) 에 넘긴다.
 - 구독 : 영상 (image_topic, compressed = true 면 CompressedImage, reliable depth 1), odom, scan, tf
-- 발행 : cmd_vel, slot_search/state (String), 칸 넘기기 = slot_goal.GoalSender (slot_parallel/goal + goal_size (잰 칸
+- 발행 : cmd_vel, slot_search/state (String), slot_search/debug (String JSON, 영상 처리마다 + 상태 바뀔 때 판단 근거,
+         search_record 참고. 학습 데이터용으로 bag 에 녹화), 칸 넘기기 = slot_goal.GoalSender (slot_parallel/goal + goal_size (잰 칸
          길이·폭) + goal_cars (탐색 중 본 이웃 차), 같은 header). 서비스: slot_search/start
 방법: CRUISE: cruise_v 전진, 조향 = lane_keep (선 기준 주행, 선을 보기 전에는 출발 방향 유지), 영상은 image_period 마다 한 장
         - 자세: 출발 기준 (출발 = 원점, 진행 = +x. 실물 odom 은 누적되어 그대로 쓰면 선 지도 범위 밖), goal 만 odom.
@@ -57,6 +58,8 @@ from pinky_wall_parking_maneuver.ros_helpers import stamp                       
 from pinky_wall_parking_maneuver.ros_helpers import to_rgb                          # 영상 -> rgb
 from pinky_wall_parking_maneuver.ros_helpers import twist                           # 속도 메시지
 from pinky_wall_parking_maneuver.row_end import row_end                             # 줄 끝 판정
+from pinky_wall_parking_maneuver.search_record import record                        # 판단 근거 기록
+from pinky_wall_parking_maneuver.search_record import to_json                       # 기록 -> JSON
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 칸 융합
 from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
 from pinky_wall_parking_maneuver.slot_fusion import pick_along                      # n 번째 빈 칸
@@ -83,6 +86,8 @@ class SlotSearchNode(Node):
         self.cmd_pub   = self.create_publisher(Twist, "cmd_vel", 10)
         self.sender    = GoalSender(self)                                           # 칸 goal + 잰 크기 + 이웃 차
         self.state_pub = self.create_publisher(String, "slot_search/state", 10)
+        self.dbg_pub   = self.create_publisher(String, "slot_search/debug", 50)        # 판단 근거 (학습 데이터)
+        self.cmd, self.last, self.end = (0.0, 0.0), {}, None                       # 마지막 속도, 마지막 판단, 줄 끝
         self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.create_subscription(LaserScan, "scan", self.on_scan, qos_profile_sensor_data)
         self.create_subscription(CompressedImage if p["compressed"] else Image, p["image_topic"], self.on_image,
@@ -96,10 +101,21 @@ class SlotSearchNode(Node):
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
-    def set_phase(self, phase):
+    def set_phase(self, phase, **extra):
         self.phase = phase
         self.state_pub.publish(String(data=phase))
         self.get_logger().info(f"slot search {phase}")
+        self.publish_record(phase, **extra)
+
+    def publish_record(self, event, img=None, lines=(), **extra):
+        """Publish the current search record (search_record.record) on slot_search/debug."""
+        if self.odom is None or self.start is None:
+            return
+        cars = self.track.pucks() if self.track is not None else []
+        occ = len(self.track.occupied()) if self.track is not None else 0
+        rec = record(self.now(), event, self.phase, relative(self.start, self.odom), self.cmd, img=img, lines=lines,
+                     cars=cars, occ=occ, fp=self.fp, end=self.end, **{**self.last, **extra})
+        self.dbg_pub.publish(String(data=to_json(rec)))
 
     def on_odom(self, msg):
         self.odom = (msg.pose.pose.position.x, msg.pose.pose.position.y, yaw_of(msg.pose.pose.orientation))
@@ -110,6 +126,7 @@ class SlotSearchNode(Node):
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
         self.start, self.track, self.hits, self.scans, self.end = self.odom, LidarView(self.op), [], 0, None
+        self.last = {}
         self.map = LineMap.with_camera(self.p["camera_file"], self.p["confirm_tol"])  # 한 줄 <= confirm_tol 인 바닥만
         self.keep = LaneKeep(self.p["cruise_v"], self.p["k_yaw"], self.fp)          # 선 기준 주행 (새 선)
         self.set_phase("CRUISE")
@@ -141,6 +158,7 @@ class SlotSearchNode(Node):
             self.get_logger().info(self.keep.text(odom))
         self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied()), len(lines), cars, diag)
         self.end = row_end(lines, odom, self.fp, self.map)                          # 줄 끝, 빈 칸 없음 (타이머가 멈춤)
+        self.publish_record("image", img=stamp(msg), lines=lines)                   # 이 영상의 판단 근거
 
     def check(self, cands, n_lines, cars, diag):
         diag["wrong_side"] = sum(c.side != self.p["slot_side"] for c in cands)     # 반대편 (차로 쪽) 후보 수
@@ -148,6 +166,8 @@ class SlotSearchNode(Node):
         best = cands[0] if cands else None
         if self.p["pick"] > 0:                                                      # 진행 방향으로 n 번째 빈 칸
             best = pick_along(cands, self.p["pick"], self.p["need"])
+        self.last = {"cands": cands, "wrong_side": diag["wrong_side"], "best": best, "diag": dict(diag),
+                     "hits": len(self.hits), "spread": None}                       # 기록용 (확정에 못 쓰는 경우)
         if best is None or best.src["check"] != self.p["need"]:
             if self.now() - self.dbg_t >= 1.0:                                      # 진단: 확정에 못 쓰는 경우 (1 초 1 번)
                 self.dbg_t = self.now()
@@ -156,6 +176,7 @@ class SlotSearchNode(Node):
         self.hits = (self.hits + [best])[-self.p["confirm_k"]:]                     # 최근 confirm_k 개
         mx, my = np.mean([h.cx for h in self.hits]), np.mean([h.cy for h in self.hits])
         spread = max(math.hypot(h.cx - mx, h.cy - my) for h in self.hits)           # 평균에서 가장 먼 후보
+        self.last.update(hits=len(self.hits), spread=spread)
         self.get_logger().info(f"candidate ({best.cx:.3f}, {best.cy:.3f}) {best.src} "
                                f"[{len(self.hits)}, spread {spread * 1000:.1f} mm]")
         if len(self.hits) >= self.p["confirm_k"] and spread <= self.p["confirm_tol"] and self.phase == "CRUISE":
@@ -165,12 +186,16 @@ class SlotSearchNode(Node):
     def on_timer(self):
         if self.phase == "CRUISE":
             if self.end or math.hypot(self.odom[0] - self.start[0], self.odom[1] - self.start[1]) > self.p["max_dist"]:
+                self.cmd = (0.0, 0.0)
                 self.cmd_pub.publish(twist(0.0, 0.0))
-                self.get_logger().info(self.end or f"max_dist {self.p['max_dist']} m: no slot confirmed")
+                self.end = self.end or f"max_dist {self.p['max_dist']} m: no slot confirmed"
+                self.get_logger().info(self.end)
                 return self.set_phase("FAIL")
             w = self.keep.turn(relative(self.start, self.odom))                     # 선 기준 (선 전: 출발 방향 유지)
-            self.cmd_pub.publish(twist(self.p["cruise_v"], w))
+            self.cmd = (self.p["cruise_v"], w)
+            self.cmd_pub.publish(twist(*self.cmd))
         elif self.phase == "STOP":
+            self.cmd = (0.0, 0.0)
             self.cmd_pub.publish(twist(0.0, 0.0))
             if self.now() - self.stop_t >= self.p["settle"]:                        # 바로 넘김 (멈춤 대기는 주차 노드 settle)
                 self.handoff()
@@ -186,7 +211,8 @@ class SlotSearchNode(Node):
         self.get_logger().info(f"goal slot ({cx:.3f}, {cy:.3f}, {math.degrees(yaw):.1f} deg, side {h[-1].side}), "
                                f"from start ({rel[0]:.3f}, {rel[1]:.3f}), length {size[0]:.3f}, "
                                f"width {size[1]:.3f}, cars {len(cars)}, {h[-1].src}")
-        self.set_phase("DONE")
+        self.set_phase("DONE", goal={"start": [round(rel[0], 4), round(rel[1], 4)], "odom": [round(cx, 4),
+                       round(cy, 4), round(yaw, 4)], "length": round(size[0], 4), "width": round(size[1], 4)})
 
 
 def main(args=None):
