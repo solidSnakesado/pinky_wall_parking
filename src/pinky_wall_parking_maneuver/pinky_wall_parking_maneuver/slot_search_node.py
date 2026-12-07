@@ -5,7 +5,7 @@
 - 구독 : 영상 (image_topic, compressed = true 면 CompressedImage, reliable depth 1), odom, scan, tf
 - 발행 : cmd_vel, slot_search/state (String), slot_search/debug (String JSON, 영상 처리마다 + 상태 바뀔 때 판단 근거,
          search_record 참고. 학습 데이터용으로 bag 에 녹화), 칸 넘기기 = slot_goal.GoalSender (slot_parallel/goal + goal_size (잰 칸
-         길이·폭) + goal_cars (탐색 중 본 이웃 차), 같은 header). 서비스: slot_search/start
+         길이·폭) + goal_cars (탐색 중 본 이웃 차) + goal_occ (칸 둘레 물체 격자, 모양 무관), 같은 header). 서비스: slot_search/start
 방법: CRUISE: cruise_v 전진, 조향 = lane_keep (선 기준 주행, 선을 보기 전에는 출발 방향 유지), 영상은 image_period 마다 한 장
         - 자세: 출발 기준 (출발 = 원점, 진행 = +x. 실물 odom 은 누적되어 그대로 쓰면 선 지도 범위 밖), goal 만 odom.
           영상·스캔은 찍힌 시각 (header stamp) 의 odom (기록 약 20 s 보간): 영상이 늦게 오면 구분선이 지도에서 흩어짐
@@ -207,10 +207,13 @@ class SlotSearchNode(Node):
         rel, (cx, cy, yaw) = (cx, cy), compose(self.start, (cx, cy, yaw))           # 출발 기준 -> odom
         size = (float(np.mean([s.length for s in h])), float(np.mean([s.width for s in h])))
         cars = [compose(self.start, (*c, 0.0))[:2] for c in self.track.pucks()]     # 탐색 중 본 이웃 차 (odom)
-        self.sender.send((cx, cy, yaw), size, cars, self.get_clock().now().to_msg())
+        near = 2.0 * size[0] + 0.05                                                 # 칸 둘레 (앞뒤 이웃 칸 + 여유)
+        occ = [compose(self.start, (float(x), float(y), 0.0))[:2] for x, y in self.track.occupied()
+               if math.hypot(x - rel[0], y - rel[1]) <= near]                       # 모양 무관 물체 격자 (odom)
+        self.sender.send((cx, cy, yaw), size, cars, self.get_clock().now().to_msg(), occ)
         self.get_logger().info(f"goal slot ({cx:.3f}, {cy:.3f}, {math.degrees(yaw):.1f} deg, side {h[-1].side}), "
                                f"from start ({rel[0]:.3f}, {rel[1]:.3f}), length {size[0]:.3f}, "
-                               f"width {size[1]:.3f}, cars {len(cars)}, {h[-1].src}")
+                               f"width {size[1]:.3f}, cars {len(cars)}, occ {len(occ)}, {h[-1].src}")
         self.set_phase("DONE", goal={"start": [round(rel[0], 4), round(rel[1], 4)], "odom": [round(cx, 4),
                        round(cy, 4), round(yaw, 4)], "length": round(size[0], 4), "width": round(size[1], 4)})
 

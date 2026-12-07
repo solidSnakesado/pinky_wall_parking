@@ -1,9 +1,9 @@
 """src/pinky_wall_parking_maneuver/pinky_wall_parking_maneuver/slot_parallel_node.py - 라인 평행 칸 주차 (ROS 2 노드)
 
-역할: 라이다로 앞뒤 핑키를 찾고 평행 칸 경로 (slot_parallel) 를 만들어 차량식으로 따라가 주차한다.
-- 구독: odom, scan, tf, 탐색이 넘긴 칸 (slot_goal.GoalInbox: goal, goal_size, goal_cars). 발행:
+역할: 라이다로 앞뒤 이웃 (핑키 원통 또는 모양 무관 물체) 을 찾고 평행 칸 경로 (slot_parallel) 를 만들어 차량식으로 따라가 주차한다.
+- 구독: odom, scan, tf, 탐색이 넘긴 칸 (slot_goal.GoalInbox: goal, goal_size, goal_cars, goal_occ). 발행:
   cmd_vel, slot_parallel/state, slot_parallel/path. 서비스: slot_parallel/start (Trigger)
-방법: OBSERVE (정지, 퍼크 -> 이웃 핑키 OBB) -> PLAN -> DRIVE -> ALIGN -> DONE. 탐색이 이웃 차를 넘기면 OBSERVE 생략, PLAN 은
+방법: OBSERVE (정지, 퍼크 -> 이웃 핑키 OBB, 물체 격자 -> 물체 상자) -> PLAN -> DRIVE -> ALIGN -> DONE. 탐색이 이웃 차를 넘기면 OBSERVE 생략, PLAN 은
       칸 안 경로부터 (settle 과 겹침). DRIVE 의 앞보기보다 짧은 기어와 ALIGN 은 방향 추종 (fine). 안전 정지 = self_filter
       (odom 끊김, 차체에 닿는 스캔 점, 들린 앞판이 가리면 PAUSE 뒤 재개). 칸 = 파라미터 (실험) 또는 goal (탐색 칸, 크기 = 같은 시각 goal_size)
 실행: slot_parallel_sim.launch.py / slot_parallel_real.launch.py (탐색과 함께), 실험은 /slot_parallel/start 호출
@@ -36,6 +36,7 @@ from pinky_wall_parking_maneuver.car_path import PathFollower                   
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 장애물 파라미터
 from pinky_wall_parking_maneuver.obstacles import PuckTrack                         # 퍼크 누적
 from pinky_wall_parking_maneuver.obstacles import split_scan                        # 퍼크 / 나머지
+from pinky_wall_parking_maneuver.occupancy import LidarView                         # 물체 격자 (모양 무관)
 from pinky_wall_parking_maneuver.ros_helpers import compose                         # 자세 곱
 from pinky_wall_parking_maneuver.ros_helpers import lidar_mount                     # 라이다 장착 자세
 from pinky_wall_parking_maneuver.ros_helpers import path_msg                        # 경로 메시지
@@ -45,7 +46,7 @@ from pinky_wall_parking_maneuver.ros_helpers import twist                       
 from pinky_wall_parking_maneuver.self_filter import SelfFilter                      # 안전 정지 (자기 몸 제외)
 from pinky_wall_parking_maneuver.slot_goal import GoalInbox                         # 탐색이 넘긴 칸 정보
 from pinky_wall_parking_maneuver.slot_parallel import line_intrusion                # 칸 선 침범 깊이
-from pinky_wall_parking_maneuver.slot_parallel import neighbor_boxes                # 이웃 핑키 상자
+from pinky_wall_parking_maneuver.slot_parallel import neighbor_boxes                # 이웃 상자 (핑키 / 물체)
 from pinky_wall_parking_maneuver.slot_parallel import plan_align                    # 마무리 정렬
 from pinky_wall_parking_maneuver.slot_parallel import plan_area                     # 칸 밖 계획 범위
 from pinky_wall_parking_maneuver.slot_parallel import plan_inside                   # 칸 안 경로 (먼저 계산)
@@ -69,6 +70,7 @@ class SlotParallelNode(Node):
         self.slot, self.phase = Slot(p["slot_x"], p["slot_y"], math.radians(p["slot_yaw_deg"]), p["slot_side"]), "IDLE"
         self.odom, self.odom_t, self.pts, self.lidar = None, 0.0, None, None        # 최신 odom, 닿을 수 있는 점, 라이다 tf
         self.track, self.t0, self.gears, self.follow = None, 0.0, None, None        # 퍼크, 관측 시작, 경로, 추종
+        self.view = None                                                            # 관측 중 물체 격자 (odom)
         self.nbs, self.aligns, self.intr = [], 0, 0.0                               # 이웃 상자, 정렬 횟수, 침범 (m)
         self.fine = replace(self.cp, goal_tol=0.001, yaw_len=p["align_yaw_len"])    # 짧은 경로: 방향 추종, 끝 1 mm
         self.guard = SelfFilter(self.op, p["stop_margin"], REAL_NEAR if p["near_correction"] else None)
@@ -102,12 +104,14 @@ class SlotParallelNode(Node):
             sensor = compose(self.odom, self.lidar)                                 # 라이다 odom 자세
             pts = scan_points(msg, sensor, REAL_NEAR if self.p["near_correction"] else None)
             self.track.update(split_scan(pts, sensor[:2], self.op)[0])
+            self.view.update(pts, sensor[:2])                                       # 모양 무관 물체 격자
 
     def on_start(self, request, response, goal_t=None):
         if self.odom is None or self.phase in ("OBSERVE", "PLAN", "DRIVE", "ALIGN"):
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
         self.track, self.t0, self.aligns, self.intr, self.guard.paused = PuckTrack(self.op), self.now(), 0, 0.0, None
+        self.view = LidarView(self.op)
         self.sp, self.goal_t = self.sp0, goal_t                                     # goal 시각 (없음 = 실험 칸)
         self.set_phase("OBSERVE")
         response.success, response.message = True, "started"
@@ -118,8 +122,8 @@ class SlotParallelNode(Node):
         res = self.on_start(None, Trigger.Response(), t)                            # 크기·이웃 차는 같은 시각의 inbox
         self.get_logger().info(f"goal ({pose[0]:.3f}, {pose[1]:.3f}, {math.degrees(pose[2]):.1f} deg): {res.message}")
 
-    def plan(self, pucks):
-        nbs, notes = neighbor_boxes(pucks, self.slot, self.sp, self.op, self.p["assoc"])  # 앞뒤 이웃 칸의 차 상자
+    def plan(self, pucks, occ):
+        nbs, notes = neighbor_boxes(pucks, self.slot, self.sp, self.op, self.p["assoc"], occ)  # 앞뒤 이웃 칸 상자
         t, why = self.now(), {}                                                     # 계획 시작, 실패 이유
         self.nbs, inside = nbs, plan_inside(self.slot, nbs, self.op, self.sp)       # 칸 안: 출발 자세와 무관 (멈추는 동안)
         time.sleep(max(0.0, self.p["settle"] - (self.now() - self.t0)))             # 다 멈춘 자세에서 칸 밖 계획
@@ -142,7 +146,9 @@ class SlotParallelNode(Node):
                     return self.stop("FAIL no slot size")
                 self.sp = replace(self.sp0, **dict(zip(("length", "width"), box.sizes[self.goal_t])))
             self.set_phase("PLAN")
-            threading.Thread(target=self.plan, args=(self.track.pucks() if got is None else got,), daemon=True).start()
+            pucks = self.track.pucks() if got is None else got                     # 원통 (이웃 핑키)
+            occ = box.occ.get(self.goal_t, []) if got is not None else self.view.occupied().tolist()  # 물체 격자
+            threading.Thread(target=self.plan, args=(pucks, occ), daemon=True).start()
         elif self.phase == "PLAN":
             self.cmd_pub.publish(Twist())                                           # 계획 중 정지
         elif self.phase == "READY":
