@@ -15,6 +15,8 @@
       STOP: 정지, settle 초 (기본 0 = 바로) 뒤 confirm_k 개 평균을 goal 로 -> DONE. 줄 끝 (row_end) / max_dist 면 정지 + FAIL
       pick: 0 = 가장 좋은 후보 (기본), n >= 1 = 진행 방향으로 n 번째 빈 칸 (앞의 빈 칸이 먼저 보여야 셀 수 있음)
       slot_side 는 주차 노드와 같아야 함 (반대쪽 후보는 확정에 안 씀). slot_length = 표준 칸 길이. min_scans = 영상 전 스캔 수
+      size_free = true 면 표준 칸 크기 없이 카메라로 잰 네 변만으로 칸을 찾음 (slot_fusion.FusionParams 하한·상한).
+      이때 본 나눔 선·연석 폭을 DividerMemory 로 기억 (지도에서 사라져도 씀, 칸 여러 개 간격은 나눔)
 실행: ros2 run pinky_wall_parking_maneuver slot_search_node 뒤 ros2 service call /slot_search/start std_srvs/srv/Trigger
 """
 
@@ -60,6 +62,7 @@ from pinky_wall_parking_maneuver.ros_helpers import twist                       
 from pinky_wall_parking_maneuver.row_end import row_end                             # 줄 끝 판정
 from pinky_wall_parking_maneuver.search_record import record                        # 판단 근거 기록
 from pinky_wall_parking_maneuver.search_record import to_json                       # 기록 -> JSON
+from pinky_wall_parking_maneuver.slot_fusion import DividerMemory                   # 본 나눔 선 기억 (size_free)
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 칸 융합
 from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
 from pinky_wall_parking_maneuver.slot_fusion import pick_along                      # n 번째 빈 칸
@@ -76,8 +79,9 @@ class SlotSearchNode(Node):
             ("cruise_v", 0.03), ("k_yaw", 1.5), ("max_dist", 0.6), ("need", "cam+lidar"),
             ("confirm_k", 6), ("confirm_tol", 0.005), ("slot_side", 1), ("settle", 0.0), ("min_scans", 3),
             ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("slot_length", 0.230), ("camera_file", ""),
-            ("pick", 0))}
-        self.op, self.fp, self.bridge = ObsParams(), FusionParams(length=p["slot_length"]), CvBridge()
+            ("pick", 0), ("size_free", False))}
+        self.op, self.bridge = ObsParams(), CvBridge()
+        self.fp = FusionParams(length=p["slot_length"], size_free=bool(p["size_free"]))  # 칸 규격 / 잰 크기만
         self.phase, self.odom, self.lidar, self.start = "IDLE", None, None, None    # 상태, odom, 라이다 tf, 출발
         self.map, self.track, self.hits, self.img_t = None, None, [], -1e9          # 지도, 원통, 연속 후보, 영상 시각
         self.dbg_t, self.scans, self.hist = -1e9, 0, deque(maxlen=600)              # 진단 로그 시각, 스캔 수, odom 기록
@@ -96,7 +100,8 @@ class SlotSearchNode(Node):
         self.create_timer(0.05, self.on_timer)                                      # 20 Hz
         self.get_logger().info(f"slot_search ready: image {p['image_topic']} (compressed {p['compressed']}), cruise "
                                f"{p['cruise_v']} m/s, max {p['max_dist']} m, need {p['need']}, "
-                               f"confirm {p['confirm_k']} x {p['confirm_tol'] * 1000:.0f} mm")
+                               f"confirm {p['confirm_k']} x {p['confirm_tol'] * 1000:.0f} mm, "
+                               f"size {'measured only' if p['size_free'] else 'standard'}")
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -129,6 +134,7 @@ class SlotSearchNode(Node):
         self.last = {}
         self.map = LineMap.with_camera(self.p["camera_file"], self.p["confirm_tol"])  # 한 줄 <= confirm_tol 인 바닥만
         self.keep = LaneKeep(self.p["cruise_v"], self.p["k_yaw"], self.fp)          # 선 기준 주행 (새 선)
+        self.mem = DividerMemory(self.fp) if self.fp.size_free else None            # 본 나눔 선·폭 (새 탐색)
         self.set_phase("CRUISE")
         response.success, response.message = True, "started"
         return response
@@ -156,7 +162,10 @@ class SlotSearchNode(Node):
         lines, diag = self.map.lines(), {}
         if self.keep.update(lines, odom):                                           # 처음 고른 차선 쪽 선
             self.get_logger().info(self.keep.text(odom))
-        self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied()), len(lines), cars, diag)
+        if self.mem is not None:
+            self.mem.update(lines, odom)
+        self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.track.occupied(), mem=self.mem),
+                   len(lines), cars, diag)
         self.end = row_end(lines, odom, self.fp, self.map)                          # 줄 끝, 빈 칸 없음 (타이머가 멈춤)
         self.publish_record("image", img=stamp(msg), lines=lines)                   # 이 영상의 판단 근거
 

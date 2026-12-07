@@ -13,7 +13,8 @@
 인자: robot (ROBOTS 키), slot_length, style, entry_gear, slot_x, slot_y, start_y, start_yaw, keep_lines,
       tol_x, line_margin (keep_lines 칸 선 여유 m, 기본 0.006 = 시뮬 시험 값), search_only, pick,
       max_dist (탐색 거리 상한 m, 기본 1.0 = 칸 C (출발에서 약 1.085 m) 도 찾게. 줄 끝 판정 전 안전 한도),
-      cruise_v (탐색 속도 m/s, 비우면 노드 기본 0.03)
+      cruise_v (탐색 속도 m/s, 비우면 노드 기본 0.03),
+      size_free (true = 표준 칸 크기 없이 카메라로 잰 네 변만으로 칸 찾기, 기본 false)
 실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_real.launch.py search_only:=true
       ros2 launch pinky_wall_parking_maneuver slot_parallel_real.launch.py style:=multi entry_gear:=1 keep_lines:=true
       ros2 service call /slot_search/start std_srvs/srv/Trigger
@@ -37,7 +38,7 @@ NODE_ARGS = [("robot", "pinky1"), ("slot_length", "0.230"),
              ("style", "multi"), ("entry_gear", "1"), ("slot_x", "0.360"), ("slot_y", "-0.330"),
              ("start_y", "-0.160"), ("start_yaw", ""), ("keep_lines", "true"), ("tol_x", ""),
              ("line_margin", "0.006"), ("search_only", "false"), ("pick", "0"),
-             ("max_dist", "1.0"), ("cruise_v", "")]                                 # 노드 / 장면 인자
+             ("max_dist", "1.0"), ("cruise_v", ""), ("size_free", "false")]                                 # 노드 / 장면 인자
 
 
 def setup(context):
@@ -65,6 +66,7 @@ def setup(context):
                   parameters=[{"use_sim_time": False, "slot_side": 1, **lidar, "compressed": True,
                                "image_topic": "camera/image_raw/compressed", "camera_file": cam_path,
                                "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"]),
+                               "size_free": arg["size_free"].lower() == "true",
                                **{k: float(arg[k]) for k in ("max_dist", "cruise_v") if arg[k]}}])]  # 비우면 노드 기본
     if arg["search_only"].lower() != "true":                                        # 주차 노드 (goal 을 받으면 주차)
         nodes.append(Node(package="pinky_wall_parking_maneuver", executable="slot_parallel_node",

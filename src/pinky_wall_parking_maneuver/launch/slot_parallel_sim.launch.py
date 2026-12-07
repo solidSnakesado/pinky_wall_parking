@@ -27,6 +27,7 @@
       line_margin (keep_lines 칸 선 여유 m, 비우면 SlotParams 기본 0),
       compressed (true = 영상을 JPEG 압축 영상 camera/image_raw/compressed 로 다시 발행 (image_transport republish,
         실물과 같은 토픽) 하고 탐색 노드가 그것을 받음, search 일 때만)
+      size_free (true = 탐색 노드가 표준 칸 크기 없이 카메라로 잰 변 + 본 나눔 선 기억으로 칸 찾기, 기본 false)
 실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py entry_gear:=-1
       ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py scene:=scene_line_parallel_230.yaml \
           slot_length:=0.230 style:=video
@@ -66,7 +67,8 @@ NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("
              ("entry_gear", "-1"), ("slot_x", "0.600"), ("slot_y", "-0.200"),
              ("start_y", ""), ("start_yaw", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
              ("search", "false"), ("line_margin", ""), ("compressed", "false"),
-             ("pick", "0"), ("max_dist", ""), ("cruise_v", ""), ("start_x", "")]     # 노드 / 장면 인자
+             ("pick", "0"), ("max_dist", ""), ("cruise_v", ""), ("start_x", ""),
+             ("size_free", "false")]                                                # 노드 / 장면 인자
 
 
 def setup(context):
@@ -110,6 +112,7 @@ def setup(context):
                              "near_correction": near, "compressed": jpeg,
                              "image_topic": "camera/image_raw/compressed" if jpeg else "camera/image_raw",
                              "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"]),
+                             "size_free": arg["size_free"].lower() == "true",
                              **({"max_dist": float(arg["max_dist"])} if arg["max_dist"] else {}),
                              **({"cruise_v": float(arg["cruise_v"])} if arg["cruise_v"] else {})}])] if search else []
     ev += [Node(package="image_transport", executable="republish", name="camera_compress",

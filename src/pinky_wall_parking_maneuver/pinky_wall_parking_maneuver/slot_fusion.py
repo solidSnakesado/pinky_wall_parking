@@ -18,6 +18,12 @@
         있는 후보는 뺌 (모양과 관계없이 찬 칸). 칸 위치는 카메라가 정하고 라이다는 "칸 안에 물체 없음" 만 확인:
         남은 카메라 후보는 모두 cam+lidar, 카메라 후보와 겹치지 않는 라이다 빈 공간 후보는 lidar only
         (이웃이 핑키가 아니어도 되고, 원통 위치 오차가 칸 위치에 들어가지 않음)
+      - size_free (표준 크기 없이): 연석 선 (wid_min ~ wid_max 안 가장 가까운 나란한 선) 과 나눔 선 두 개
+        (간격 len_min ~ len_max) 를 모두 카메라로 본 칸만 후보. 선 하나 + 표준 길이, 표준 폭, 라이다 빈 공간 칸은 안 씀.
+        크기 = 잰 값. 하한·상한은 로봇 크기 (길이 118, 폭 110 mm) 기준 (가짜 칸 거르기)
+        DividerMemory (mem) 를 넘기면: 지도에서 사라진 나눔 선 (div_hits 번 이상 본 것) 과 연석 폭 (중간값) 도 씀.
+        이웃 나눔 선 간격이 칸 하나 길이 범위를 넘으면 칸 k 개로 나눔 (len_min ~ len_max 에 맞는 k 가 하나일 때만,
+        나눈 자리의 변 출처 = pitch). 안 보인 나눔 선 (예: 이웃 물체에 가려짐) 자리를 잰 간격으로 정함
       - 후보 순서: check (cam+lidar > cam only > lidar) -> 카메라로 본 앞뒤 변 수 -> 로봇에서 가까운 것
       pick_along: 후보 중 check 가 맞는 것을 차선 방향 순서로 세어 n 번째 (빈 칸이 여럿일 때 칸 고르기)
       결과 FusedSlot: 중심, 방향 (로봇 진행 방향 쪽), 길이, 폭, side (+1 = 칸이 진행 방향 오른쪽), 변별 출처 + check
@@ -50,6 +56,13 @@ class FusionParams:
     lane_deg: float = 15.0                                                          # 차선 쪽 선 = 로봇 진행 방향과 이 각도 안
     lane_merge: float = 0.010                                                       # 기준 선과 이 안의 나란한 조각 = 같은 차선 쪽 선
     occ_margin: float = 0.010                                                       # 칸 안쪽 여유 (m, 선 위·이웃 물체 가장자리는 봐줌)
+    size_free: bool = False                                                         # True = 표준 크기 없이 잰 네 변만
+    len_min: float = 0.177                                                          # size_free 칸 길이 하한 (로봇 118 x 1.5)
+    len_max: float = 0.295                                                          # size_free 칸 길이 상한 (로봇 x 2.5)
+    wid_min: float = 0.120                                                          # size_free 칸 폭 하한 (로봇 110 + 10 mm)
+    wid_max: float = 0.220                                                          # size_free 칸 폭 상한 (로봇 폭 x 2)
+    div_merge: float = 0.015                                                        # 기억: 이 안의 나눔 선 = 같은 선 (m)
+    div_hits: int = 2                                                               # 기억: 이만큼 본 나눔 선만 씀 (영상 수)
 
 
 @dataclass
@@ -113,11 +126,58 @@ def why(diag, reason, **counts):
         diag.update(reason=reason, **counts)
 
 
-def fuse(lines, cars, robot, fp=None, diag=None, occ=None):
+def merge_close(vals, tol):
+    """Return sorted values with neighbors closer than tol replaced by their mean."""
+    out = []
+    for v in sorted(vals):
+        if out and v - out[-1][-1] < tol:
+            out[-1].append(v)
+        else:
+            out.append([v])
+    return [sum(g) / len(g) for g in out]
+
+
+class DividerMemory:
+    """Remember divider lines (where they cross the lane-side line) and curb widths seen during one search."""
+
+    def __init__(self, fp):
+        self.fp, self.pts, self.widths = fp, [], []                                 # [x, y, 본 수], 잰 폭
+
+    def update(self, lines, robot):
+        """Add the dividers and curb width of the current map lines (size_free rules)."""
+        fr = frame(lines, robot, self.fp)
+        if fr is None:
+            return
+        e, n, t0, _ = fr
+        par, per = classify(lines, e, n, t0, self.fp)
+        curb = [t for t in par if self.fp.wid_min <= t <= self.fp.wid_max]
+        if curb:
+            self.widths.append(min(curb))
+        lim = min(curb) if curb else self.fp.wid_max
+        for s in merge_close([s for s, ta, tb in per if tb > 0.0 and ta < lim], self.fp.div_merge):
+            p = e * s + n * t0                                                      # 나눔 선 x 차선 쪽 선
+            near = [q for q in self.pts if math.hypot(q[0] - p[0], q[1] - p[1]) < self.fp.div_merge]
+            if near:
+                q = near[0]
+                q[0], q[1], q[2] = (q[0] * q[2] + p[0]) / (q[2] + 1), (q[1] * q[2] + p[1]) / (q[2] + 1), q[2] + 1
+            else:
+                self.pts.append([float(p[0]), float(p[1]), 1])
+
+    def divs(self, e):
+        """Return the lane-direction positions (s along e) of dividers seen at least div_hits times."""
+        return [float(np.array(q[:2]) @ e) for q in self.pts if q[2] >= self.fp.div_hits]
+
+    def width(self):
+        """Return the median measured curb width, or None."""
+        return float(np.median(self.widths)) if self.widths else None
+
+
+def fuse(lines, cars, robot, fp=None, diag=None, occ=None, mem=None):
     """Return FusedSlot candidates (best first) from map lines, neighbor car centers and robot pose (x, y, yaw).
 
     If diag (dict) is given, it is filled with the reason for the result (see the module docstring).
     occ: points (Nx2, map) where the lidar saw something; None = old rule (camera slot must agree with the car gap).
+    mem: DividerMemory (size_free only): also use dividers and curb width seen in earlier images.
     """
     fp = fp or FusionParams()
     fr = frame(lines, robot, fp)
@@ -132,17 +192,35 @@ def fuse(lines, cars, robot, fp=None, diag=None, occ=None):
             "lane_deg": round(math.degrees(math.remainder(math.atan2(e[1], e[0]) - robot[2], 2 * math.pi)), 1),
             "lane_p": [tuple(round(float(v) * 1000) for v in e * s + n * t0) for s in lane],  # 양 끝점 (mm)
             "car_t": [round(float(np.array(c) @ n - t0) * 1000) for c in cars]}     # 이웃 차 띠 안 위치 (mm)
-    curb = [t for t in par if abs(t - fp.width) < fp.tol_w]
-    width, curb_src = (min(curb, key=lambda t: abs(t - fp.width)), "cam") if curb else (fp.width, "std")
+    if fp.size_free:                                                                # 잰 연석 선만 (가장 가까운 것)
+        curb = [t for t in par if fp.wid_min <= t <= fp.wid_max]
+        if curb:
+            width, curb_src = min(curb), "cam"
+        elif mem is not None and mem.width() is not None:                           # 전에 잰 폭
+            width, curb_src = mem.width(), "cam"
+        else:
+            why(diag, "no curb line", par=len(par), **info)
+            return []
+    else:
+        curb = [t for t in par if abs(t - fp.width) < fp.tol_w]
+        width, curb_src = (min(curb, key=lambda t: abs(t - fp.width)), "cam") if curb else (fp.width, "std")
     divs = sorted(s for s, ta, tb in per if tb > 0.0 and ta < width)                # 칸 띠에 걸친 나눔 선
+    if fp.size_free and mem is not None:                                            # + 지도에서 사라진 본 나눔 선
+        divs = merge_close(divs + mem.divs(e), fp.div_merge)
     car_s = sorted(float(np.array(c) @ e) for c in cars if 0.0 < np.array(c) @ n - t0 < width)
     cands = []                                                                      # (s0, s1, 앞 출처, 뒤 출처)
     for a, b in zip(divs, divs[1:]):
-        if abs(b - a - fp.length) < fp.tol_l:
+        if fp.size_free:                                                            # 간격 = 칸 k 개 (k 가 하나로 정해질 때)
+            ks = [k for k in range(1, 6) if fp.len_min <= (b - a) / k <= fp.len_max]
+            if len(ks) == 1:
+                step, k = (b - a) / ks[0], ks[0]
+                cands += [(a + i * step, a + (i + 1) * step, "cam" if i == 0 else "pitch",
+                           "cam" if i == k - 1 else "pitch") for i in range(k)]
+        elif abs(b - a - fp.length) < fp.tol_l:
             cands.append((a, b, "cam", "cam"))
-    for s in divs:
+    for s in [] if fp.size_free else divs:
         cands += [(s - fp.length, s, "std", "cam"), (s, s + fp.length, "cam", "std")]
-    for a, b in zip(car_s, car_s[1:]):
+    for a, b in [] if fp.size_free else zip(car_s, car_s[1:]):
         lo, hi = a + fp.car_hl, b - fp.car_hl                                       # 차체 끝 사이 빈 공간
         if hi - lo >= fp.length:
             mid = (lo + hi) / 2
@@ -163,7 +241,7 @@ def fuse(lines, cars, robot, fp=None, diag=None, occ=None):
         why(diag, reason, raw=len(cands), in_lane=len(in_lane), **info)
         return []
     ok = free
-    cam = sorted((q for q in ok if q[2] != "lidar"), key=lambda q: -((q[2] == "cam") + (q[3] == "cam")))
+    cam = sorted((q for q in ok if q[2] != "lidar"), key=lambda q: -((q[2] == "cam") + (q[3] == "cam")))  # pitch = 0
     picked, used = [], set()                                                        # (후보, check)
     if occ is not None:                                                             # 카메라 = 위치, 라이다 = 빈 칸 확인
         gaps = [q for q in ok if q[2] == "lidar" and all(abs(sum(c[:2]) - sum(q[:2])) >= fp.length for c in cam)]
