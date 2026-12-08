@@ -12,6 +12,7 @@
       - 차선 쪽 선이 6 mm 떨어진 긴 조각 + 로봇 쪽 짧은 조각으로 나뉘어도 한 선으로 묶어 빈 칸을 찾음
       - diag 이유: ok / no lane line / no raw cands / outside lane / car overlap
       - 차선 쪽 선과 연석 선 끝을 잇는 기울어진 가짜 선 (시뮬 로그, 약 -23 deg) 이 있어도 차선 쪽 선을 고름
+      - 표준 칸 크기 기본값 = 실물 판 (안쪽 230 x 120 + 선 폭 10) 의 선 가운데 간격: 나눔 선 하나로 채운 칸 중심이 맞음
       - pick_along: 세 칸이 모두 비면 차선 방향 순서로 1·2·3 번째 = 앞·가운데·뒤 칸, 4 번째는 없음.
         앞 칸에 물체가 있으면 1 번째 = 가운데 칸
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_maneuver/test/test_slot_fusion.py
@@ -21,11 +22,13 @@
 import math                                                                         # 각도
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.fusion_params import FusionParams                  # 칸 규격
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 시험 대상
 from pinky_wall_parking_maneuver.slot_fusion import pick_along                      # n 번째 빈 칸
 
 ROT, OFF = math.radians(20), (0.3, -0.1)                                            # 장면 -> 지도
 EMPTY, CARS = (0.600, -0.200), [(0.370, -0.200), (0.830, -0.200)]                   # 빈 칸 중심, 차 중심 (장면)
+FP = FusionParams(length=0.230, width=0.120)                                        # 이 장면의 칸 (선 가운데 간격)
 
 
 def to_map(p):
@@ -50,7 +53,7 @@ def div(x):
 
 
 def run(lines, cars=CARS, x=0.3, diag=None):
-    return fuse(lines, [to_map(c) for c in cars], to_map((x, 0.0)) + (ROT,), diag=diag)  # 로봇: 차선 위, 칸 쪽 진행
+    return fuse(lines, [to_map(c) for c in cars], to_map((x, 0.0)) + (ROT,), FP, diag=diag)  # 로봇: 차선 위, 칸 쪽
 
 
 def err(f):
@@ -69,6 +72,14 @@ def test_two_dividers():
 def test_far_divider_only_uses_standard_length():
     f = run([LANE, CURB, div(0.715)])[0]
     assert err(f)[0] < 0.001 and (f.src["near"], f.src["far"]) == ("std", "cam")
+
+
+def test_default_standard_is_the_real_board_line_centre_spacing():
+    ln, wd = 0.230 + 0.010, 0.120 + 0.010                                           # 실물 판: 칸 안쪽 + 선 폭 = 선 가운데 간격
+    lane, far = seg((0.0, -0.14), (3 * ln, -0.14)), seg((2 * ln, -0.14 - wd), (2 * ln, -0.14))  # 차선, 먼 나눔 선
+    f = fuse([lane, far], [], to_map((0.1, 0.0)) + (ROT,))[0]                       # 연석 선·앞 나눔 선은 못 봄 = 표준으로 채움
+    x, y = to_map((1.5 * ln, -0.14 - wd / 2))
+    assert math.hypot(f.cx - x, f.cy - y) < 1e-6 and (f.src["near"], f.src["curb"]) == ("std", "std")
 
 
 def test_no_divider_uses_lidar_gap():

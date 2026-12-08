@@ -15,11 +15,11 @@ import json                                                                     
 import numpy as np                                                                  # numpy 값
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.fusion_params import FusedSlot                     # 칸 후보
+from pinky_wall_parking_maneuver.fusion_params import FusionParams                  # 칸 규격
 from pinky_wall_parking_maneuver.search_record import record                        # 시험 대상
 from pinky_wall_parking_maneuver.search_record import to_json                       # 시험 대상
 from pinky_wall_parking_maneuver.search_record import VERSION                       # 형식 번호
-from pinky_wall_parking_maneuver.slot_fusion import FusedSlot                       # 칸 후보
-from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
 
 SRC = {"lane": "cam", "curb": "cam", "near": "std", "far": "cam", "check": "cam+lidar"}
 LANE = (0.0, -0.14, 0.1, 0.6)                                                       # y = -0.14, x 0.1 ~ 0.6

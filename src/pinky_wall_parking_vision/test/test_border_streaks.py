@@ -3,8 +3,9 @@
 역할: line_extract.drop_border_streaks (영상 좌우 끝 띠 안에만 있고 화면 테두리 방향과 나란한 조각 버림) 를 확인한다.
       - 실물 1호기 영상 (2026-12-07 AC_B_f 2 회차 bag, 출발 직후 r3_edge_a / r3_edge_b, 칸 쪽으로 25 deg 돈 r3_edge_turn):
         끄면 (edge_px 0) 화면 오른쪽 끝을 따라 바닥에서 비스듬한 가짜 선이 잡히고, 켜면 (기본) 하나도 없음
-      - 실물 영상에서 진짜 선은 그대로: 화면 오른쪽 끝으로 들어오는 칸 A 입구 선 (r3_lane_edge, 차선 쪽 -0.136),
-        돌아서 본 입구 선 (r3_edge_turn, 23 deg) 은 켜도 같은 선
+      - 실물 영상에서 진짜 선은 그대로: 화면 오른쪽 끝으로 들어오는 칸 A 입구 선 (r3_lane_edge, 차선 쪽 -0.1325),
+        돌아서 본 입구 선 (r3_edge_turn, 23 deg) 은 켜도 같은 선. 기준 값 = 테이프 가운데 (line_fit, 12-09:
+        그 전 기준 -0.136 / 3.4 deg 는 테이프 두 가장자리 -0.127, -0.136 을 선 2 개로 잡던 때의 한쪽 가장자리)
       - 합성 영상: 무늬 없는 판에 화면 끝 밝은 둔덕 (밝기 20, 끝에서 20 px 안쪽이 가장 밝음, 조명 경사 있음 / 없음),
         좌우 양쪽: 끄면 테두리와 나란한 선, 켜면 없음
       - 합성 영상: 칸 선 (검은 판 + 흰 선 / 흰 판 + 파란 선) 을 칸 쪽 -20 ~ +10 deg, 옆 -40 / 0 / +30 mm, 앞 0.0 ~ 0.3 m
@@ -32,7 +33,8 @@ from pinky_wall_parking_vision.line_extract import ExtractParams                
 from pinky_wall_parking_vision.line_slot import LineParams                          # 검출 파라미터
 
 HERE = os.path.dirname(__file__)
-REAL_CAM = load_camera(os.path.join(HERE, "..", "config", "camera_pinky1.yaml"))
+OLD_FILE = os.path.join(HERE, "data", "camera_pinky1_2026-11-30.yaml")              # 기준을 잡은 때의 보정값
+REAL_CAM = load_camera(OLD_FILE)
 REAL_LP = replace(LineParams(), far=REAL_CAM.depth_range(0.005, LineParams().near, LineParams().far))  # 탐색 노드와 같음
 OFF = ExtractParams(edge_px=0)                                                      # 버리기 끔 (이전 동작)
 WHITE, BLACK, BLUE = np.full(3, 235.0), np.full(3, 60.0), np.array([26.0, 77.0, 204.0])
@@ -76,7 +78,7 @@ def test_real_border_streak_dropped(name):
     assert not along_border(detect(rgb, cam=REAL_CAM, lp=REAL_LP)[1], REAL_CAM, REAL_LP)      # 켜면 없음
 
 
-@pytest.mark.parametrize("name, deg, offset", [("r3_lane_edge", 3.4, -0.136), ("r3_edge_turn", 23.5, -0.103)])
+@pytest.mark.parametrize("name, deg, offset", [("r3_lane_edge", 2.5, -0.1325), ("r3_edge_turn", 23.5, -0.103)])
 def test_real_lines_kept(name, deg, offset):
     rgb = real(name)
     before, after = (signed(detect(rgb, cam=REAL_CAM, lp=REAL_LP, xp=xp)[1]) for xp in (OFF, ExtractParams()))

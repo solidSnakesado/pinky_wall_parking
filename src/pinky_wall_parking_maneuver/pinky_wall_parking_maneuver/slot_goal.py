@@ -21,13 +21,11 @@ from geometry_msgs.msg import PoseArray                                         
 from geometry_msgs.msg import PoseStamped                                           # 칸 자세
 from geometry_msgs.msg import Vector3Stamped                                        # 잰 칸 크기
 
+# --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.pose_math import stamp                             # 메시지 시각
+
 TOPICS = ((Vector3Stamped, "slot_parallel/goal_size"), (PoseArray, "slot_parallel/goal_cars"),
           (PoseArray, "slot_parallel/goal_occ"), (PoseStamped, "slot_parallel/goal"))  # 보내는 순서
-
-
-def stamp(msg):
-    """Return the header time of msg in seconds."""
-    return msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
 
 
 def points_msg(header, pts):

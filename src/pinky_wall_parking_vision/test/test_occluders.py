@@ -19,13 +19,13 @@ import numpy as np                                                              
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_vision.line_extract import line_top                         # 선 마스크
+from pinky_wall_parking_vision.line_fit import fit_lines                            # 직선 맞춤
 from pinky_wall_parking_vision.line_map import LineMap                              # 카메라·파라미터 묶음
-from pinky_wall_parking_vision.line_slot import fit_lines                           # 직선 맞춤
 from pinky_wall_parking_vision.line_slot import occluder_mask                       # 시험 대상
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "test" / "data"
-MAP  = LineMap.with_camera(str(ROOT / "config" / "camera_pinky1.yaml"))             # 1호기 카메라
+MAP  = LineMap.with_camera(str(DATA / "camera_pinky1_2026-11-30.yaml"))             # 1호기 카메라 (기준을 잡은 때의 값)
 HALF, TALL = 0.005, 1.0                                                             # 격자 반크기, 모르는 높이 (m)
 
 

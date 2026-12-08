@@ -8,7 +8,11 @@
       2. 충돌 검사는 처음 닿는 점까지만: CHUNKS 점 단위로 늘려 가며, 이미 닿은 움직임은 그 뒤를 검사하지 않음
          (점마다 같은 SAT 식이라 검사한 점의 값은 같고, 첫 닿는 점 뒤는 원래도 버림)
       3. 점 목록 (Poses) 은 배열을 들고 있다가 실제로 쓰는 점만 파이썬 수로 바꿈 (값은 tolist 와 같음)
-      검사: test_stroke_batch (기존 방식과 경로 전체 비교), test_slot_search (스칼라 계산과 비교)
+      4. 닿을 수 있는 상자만 검사 (InSlot.hits): 한 번에 검사하는 자세들의 차체 중심 범위에서 둘레 반지름 (차체 + 상자)
+         보다 먼 상자는 어느 자세와도 겹칠 수 없으므로 뺌 (뺀 상자는 원래도 "안 닿음" 이라 결과가 같음).
+         12-09 실물: 벽이 1 cm 격자 상자 67 개로 들어와 자세마다 상자 73 개를 검사, 계획 38 s (벽 없을 때의 7 배).
+         같은 입력에서 검사하는 상자가 평균 4.5 개로 줄고 경로는 같음 (12 기어, 노드 21,497)
+      검사: test_stroke_batch (기존 방식과 경로 전체 비교), test_slot_search (스칼라 계산과 비교, 먼 상자가 많을 때 포함)
 실행: 라이브러리 (slot_search.InSlot 에서 호출)
 """
 
@@ -69,7 +73,7 @@ def batch_strokes(ins, reqs):
         hit = h.any(axis=1)
         end[live[hit]] = a + h[hit].argmax(axis=1)
         live, a = live[~hit], b
-    o = cy - ins.hl * np.abs(s) - ins.op.body_w * np.abs(c) > ins.top               # 차체 전체가 이웃 위 (빠져나옴)
+    o = cy - ins.hl * np.abs(s) - ins.op.body_w * np.abs(c) > ins.top               # 차체 전체가 차선 쪽 선 + 여유 위 (빠져나옴)
     out = []                                                                        # 요청별 [(자세, 처음 빠져나온 점)]
     for r in range(len(reqs)):
         row = []

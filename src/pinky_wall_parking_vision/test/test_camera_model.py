@@ -53,9 +53,9 @@ def test_default_matches_previous_model():
 def test_file_pose_values():
     cam = load_camera(str(FILE))
     up, xc, yc, zc = np.array([0, 0, 1.0]), cam.rot[:, 0], cam.rot[:, 1], cam.rot[:, 2]
-    assert math.isclose(cam.pos[2], 0.0598)                                         # 높이
-    assert math.isclose(math.degrees(math.asin(-zc @ up)), 9.7, abs_tol=1e-9)       # 숙임
-    assert math.isclose(math.degrees(math.atan2(xc @ up, -(yc @ up))), -2.3, abs_tol=1e-9)  # 옆 기울기
+    assert math.isclose(cam.pos[2], 0.0636)                                         # 높이
+    assert math.isclose(math.degrees(math.asin(-zc @ up)), 10.3, abs_tol=1e-9)      # 숙임
+    assert math.isclose(math.degrees(math.atan2(xc @ up, -(yc @ up))), -1.74, abs_tol=1e-9)  # 옆 기울기
     assert math.isclose(cam.f, 576.15662) and math.isclose(cam.c[1], 257.11161 + 0.5)  # P 내부 값
 
 

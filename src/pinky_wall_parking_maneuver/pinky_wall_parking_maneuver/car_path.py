@@ -11,7 +11,7 @@
       옆 오차를 줄이는 쪽으로 atan (옆 오차 / lat_len) 만큼 돌린 방향. 곡률 한도 (차량 조건) 는 같음.
       PathFollower(short=...): 앞보기 거리보다 짧은 기어만 short 파라미터 (방향 추종, 작은 goal_tol) 로 따라감. 긴 경로 끝에
       붙은 수 mm 기어 (12-04 시뮬 후진 진입: 4 mm 에 1.27 deg) 는 goal_tol 3 mm 와 pure pursuit 때문에 거의 안 움직였음.
-실행: 라이브러리 (t_parking, 단위 시험에서 호출). rsplan 은 pip 패키지 (pip install rsplan).
+실행: 라이브러리 (hybrid_astar, slot_parallel_node, 단위 시험에서 호출). rsplan 은 pip 패키지 (pip install rsplan).
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------

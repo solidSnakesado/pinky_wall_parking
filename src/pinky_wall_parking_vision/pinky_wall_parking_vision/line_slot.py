@@ -9,7 +9,7 @@
          상자에 높이 (6 번째 값) 를 주면 그 높이까지 뺌: 높이를 모르는 물체 (라이다가 본 자리) 는 큰 값을 주어
          그 자리 바닥부터 화면 위 끝까지 = 물체 뒤 (세워 둔 블럭 옆면 무늬가 바닥으로 늘어져 가짜 선이 됨, 실물 12-03)
       2. 픽셀 광선을 바닥 (z = 0) 과 만나는 점으로 (camera_model.Camera: 시뮬 기본값 또는 로봇별 보정 파일)
-      3. 마스크를 바닥 격자 (res m/칸) 로 역투영 (warpPerspective) -> HoughLinesP -> 같은 직선 (각도, 거리) 끼리 합침
+      3. 마스크를 바닥 격자 (res m/칸) 로 역투영 (warpPerspective) -> 직선 (line_fit.fit_lines: 선의 칸 전체로 맞춤)
          far 0.70 m: 그보다 멀면 픽셀 1 개가 약 1 cm 깊이라 선이 뭉개짐. 나눔 선 (시선과 수직) 은 가까울 때만 보임
       4. 가장 긴 선 방향과 나란한 선 = 차선 쪽 / 연석 선 후보, 수직 선 = 나눔 선 후보
          나란한 두 선 간격 ~ width, 이웃한 나눔 선 간격 ~ length 인 사각형 = 칸 (본 변 표시)
@@ -40,8 +40,7 @@ class LineParams:
     side:    float = 0.60                                                           # 바닥 점 옆 최대 (m)
     res:     float = 0.002                                                          # 위에서 본 격자 (m/칸)
     min_len: float = 0.03                                                           # 선분 최소 길이 (m)
-    merge_deg: float = 4.0                                                          # 같은 직선 각도 차 (deg)
-    merge_d: float = 0.008                                                          # 같은 직선 거리 차 (m)
+    merge_d: float = 0.008                                                          # 같은 직선: 선분 끝 -> 선 거리 (m)
     width:   float = 0.120                                                          # 칸 폭 (m)
     length:  float = 0.230                                                          # 칸 길이 (m)
     tol_w:   float = 0.025                                                          # 폭 허용 (m)
@@ -87,34 +86,6 @@ def top_view(mask, cam, lp, flags=cv2.INTER_NEAREST, border=cv2.BORDER_CONSTANT)
     cells = np.column_stack([corners[:, 0], corners[:, 1] + lp.side]) / lp.res      # 바닥 네 점 -> 격자
     h = cv2.getPerspectiveTransform(px.astype(np.float32), cells.astype(np.float32))
     return cv2.warpPerspective(mask, h, (nx, ny), flags=flags, borderMode=border)   # 바닥 평면 역투영 (IPM)
-
-
-def fit_lines(top, lp):
-    """Return merged ground lines [(theta, d, s0, s1)] (direction theta in [0, pi), n.p = d, extent s0..s1)."""
-    segs = cv2.HoughLinesP(top, 1, math.radians(0.5), 30, minLineLength=int(lp.min_len / lp.res), maxLineGap=6)
-    if segs is None:
-        return []
-    raw = []                                                                        # (theta, d, s0, s1, 길이)
-    for x0, y0, x1, y1 in segs.reshape(-1, 4) * lp.res:
-        a, b = np.array([x0, y0 - lp.side]), np.array([x1, y1 - lp.side])           # 끝점 (base)
-        th = math.atan2(b[1] - a[1], b[0] - a[0]) % math.pi                         # 방향 [0, pi)
-        n, e = np.array([-math.sin(th), math.cos(th)]), np.array([math.cos(th), math.sin(th)])
-        s = sorted((a @ e, b @ e))
-        raw.append([th, (a @ n + b @ n) / 2, s[0], s[1], s[1] - s[0]])
-    lines = []                                                                      # 합친 선
-    for th, d, s0, s1, w in sorted(raw, key=lambda r: -r[4]):
-        for ln in lines:
-            dth = (th - ln[0] + math.pi / 2) % math.pi - math.pi / 2                # 각도 차 (-pi/2, pi/2]
-            flip = abs(th - ln[0]) > math.pi / 2                                    # 0 / 180 deg 근처 뒤집힘
-            dd, ss = (-d, (-s1, -s0)) if flip else (d, (s0, s1))
-            if abs(dth) < math.radians(lp.merge_deg) and abs(dd - ln[1]) < lp.merge_d:
-                tot = ln[4] + w
-                ln[1] = (ln[1] * ln[4] + dd * w) / tot                              # 길이 가중 평균 거리
-                ln[2], ln[3], ln[4] = min(ln[2], ss[0]), max(ln[3], ss[1]), tot
-                break
-        else:
-            lines.append([th, d, s0, s1, w])
-    return [tuple(ln[:4]) for ln in lines]
 
 
 def find_slots(lines, lp):

@@ -26,7 +26,7 @@ import pytest                                                                   
 from pinky_wall_parking_maneuver.car_path import CarParams                          # 차량 파라미터
 from pinky_wall_parking_maneuver.car_path import PathFollower                       # 시험 대상
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 차체 치수
-from pinky_wall_parking_maneuver.slot_parallel import neighbor_boxes                # 이웃 차 상자
+from pinky_wall_parking_maneuver.slot_neighbors import neighbor_boxes               # 이웃 차 상자
 from pinky_wall_parking_maneuver.slot_parallel import plan_align                    # 정렬 계획
 from pinky_wall_parking_maneuver.slot_parallel import side_overshoot                # 연석 선 넘은 깊이
 from pinky_wall_parking_maneuver.slot_parallel import Slot                          # 칸
@@ -100,7 +100,8 @@ def test_heading_follow_with_slow_speed_response(start):
 def over_line(start):
     """Return (gears or None, deepest curb-line overshoot on the path mm, at the start mm) for a 230 mm sim slot."""
     sp   = SlotParams(length=0.230, width=0.119, keep_lines=True, tol_x=0.005, line_margin=0.004)
-    cars = neighbor_boxes([(-0.230, 0.0), (0.230, 0.0)], SLOT, sp, OP, 0.08)[0]     # 앞뒤 이웃 차
+    occ  = [(x + d, 0.0) for x in (-0.230, 0.230) for d in (0.0, 0.01)]             # 앞뒤 이웃 칸에 물체 격자
+    cars = neighbor_boxes(occ, SLOT, sp)[0]                                         # 앞뒤 찬 칸
     pose = SLOT.to_world((start[0] / 1000 - OFF, start[1] / 1000, math.radians(start[2])))
     fix  = plan_align(pose, SLOT, cars, CP, OP, sp)
     deep = max((side_overshoot(p, SLOT, sp, OP) for g, _ in fix or [] for p in g), default=0.0)

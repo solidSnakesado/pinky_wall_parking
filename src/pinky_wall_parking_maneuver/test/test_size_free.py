@@ -1,10 +1,10 @@
 """src/pinky_wall_parking_maneuver/test/test_size_free.py - slot_fusion size_free (표준 칸 크기 없이) 단위 시험
 
-역할: 표준 (230 x 120) 과 다른 칸 (길이 250, 폭 148 mm, 실물 판 손 측정과 비슷) 을 size_free 로 찾을 때 잰 크기를 그대로
+역할: 표준 (240 x 130) 과 다른 칸 (길이 250, 폭 148 mm, 실물 판 손 측정과 비슷) 을 size_free 로 찾을 때 잰 크기를 그대로
       쓰는지, 네 변 중 하나라도 안 보이면 칸으로 잡지 않는지 확인.
 방법: test_slot_fusion 과 같은 장면 좌표 (20 deg 회전 + (0.3, -0.1) 이동) 에 선을 직접 만든다.
       - 네 변 모두 보임: 중심 1 mm, 길이 250, 폭 148 mm (잰 값), 출처 near / far / curb = cam
-      - 같은 장면을 표준 방식으로: 폭 148 은 120 +- 25 밖이라 표준 폭 120 (curb std) -> size_free 와 다름
+      - 표준 방식: 연석 선이 표준 폭 허용 범위 (표준 +- tol_w) 밖이면 표준 폭으로 채움 (curb std) -> size_free 와 다름
       - 나눔 선 하나만: 후보 없음 (표준 방식은 선 하나 + 표준 길이로 칸을 만듦)
       - 연석 선 없음: 후보 없음, diag 이유 no curb line
       - 선 없이 라이다 앞뒤 차만: 후보 없음 (라이다 빈 공간 칸 안 씀)
@@ -22,9 +22,9 @@
 import math                                                                         # 각도
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_maneuver.slot_fusion import DividerMemory                   # 본 나눔 선 기억
+from pinky_wall_parking_maneuver.divider_memory import DividerMemory                # 본 나눔 선 기억
+from pinky_wall_parking_maneuver.fusion_params import FusionParams                  # size_free
 from pinky_wall_parking_maneuver.slot_fusion import fuse                            # 시험 대상
-from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # size_free
 
 ROT, OFF = math.radians(20), (0.3, -0.1)                                            # 장면 -> 지도
 LEN, WID, LANE_Y = 0.250, 0.148, -0.14                                              # 칸 (표준과 다름), 차선 쪽 선
@@ -80,8 +80,9 @@ def test_four_sides_measured_size():
 
 
 def test_standard_mode_uses_standard_width():
-    got = run([LANE, curb(), div(X0), div(X0 + LEN)], free=False)
-    assert got and got[0].src["curb"] == "std" and abs(got[0].width - 0.120) < 1e-9
+    wide = FusionParams.width + 2 * FusionParams.tol_w                              # 표준 폭 허용 범위 밖의 연석 선
+    got = run([LANE, curb(wide), div(X0), div(X0 + LEN)], free=False)
+    assert got and got[0].src["curb"] == "std" and abs(got[0].width - FusionParams.width) < 1e-9
 
 
 def test_one_divider_is_not_a_slot():

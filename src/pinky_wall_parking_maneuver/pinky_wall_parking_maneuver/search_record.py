@@ -22,7 +22,7 @@ import math                                                                     
 import numpy as np                                                                  # 선 끝
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_maneuver.slot_fusion import frame                           # 차선 쪽 선
+from pinky_wall_parking_maneuver.lane_frame import frame                            # 차선 쪽 선
 
 VERSION = 1                                                                         # 형식 바꾸면 올림
 
@@ -43,7 +43,7 @@ def slot_dict(c):
 
 def lane_ends(lines, pose, fp):
     """Return the two ends [[x, y], [x, y]] of the lane-side line near pose, or None."""
-    fr = frame(lines, pose, fp) if lines else None
+    fr = frame(lines, pose, fp)                                                     # 선이 없어도 지킨 차선 (LaneRef)
     if fr is None:
         return None
     e, n, t0, (s0, s1) = fr

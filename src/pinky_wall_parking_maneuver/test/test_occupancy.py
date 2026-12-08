@@ -22,6 +22,7 @@ from test_slot_fusion import CARS                                               
 from test_slot_fusion import CURB                                                   # 연석 선 (같은 폴더)
 from test_slot_fusion import div                                                    # 나눔 선 (같은 폴더)
 from test_slot_fusion import EMPTY                                                  # 빈 칸 중심 (같은 폴더)
+from test_slot_fusion import FP                                                     # 장면의 칸 규격 (같은 폴더)
 from test_slot_fusion import LANE                                                   # 차선 쪽 선 (같은 폴더)
 from test_slot_fusion import ROT                                                    # 지도 회전 (같은 폴더)
 from test_slot_fusion import seg                                                    # 선 만들기 (같은 폴더)
@@ -39,7 +40,7 @@ def face(x0, x1, y):
 
 
 def run(lines, cars, occ, diag=None):
-    return fuse(lines, [to_map(c) for c in cars], to_map((0.3, 0.0)) + (ROT,), diag=diag, occ=occ)
+    return fuse(lines, [to_map(c) for c in cars], to_map((0.3, 0.0)) + (ROT,), FP, diag=diag, occ=occ)
 
 
 def dist(f, scene_xy):
@@ -83,6 +84,15 @@ def test_object_in_slot_is_occupied():
     assert dist(run(lines, CARS, np.zeros((0, 2)))[0], EMPTY) < 0.001               # 물체 없으면 빈 칸
 
 
+def test_any_shape_in_slot_is_occupied_without_knowing_what_it_is():
+    """Round objects (tumbler 40 mm, Pinky lidar unit 25 mm radius) fill the slot by their cells alone (no car list)."""
+    lines = [LANE, CURB, div(0.485), div(0.715)]
+    for r in (0.040, 0.025):
+        ring = np.array([to_map((0.60 + r * math.cos(a), -0.17 + r * math.sin(a))) for a in np.linspace(0, 3.14, 19)])
+        assert all(dist(f, EMPTY) > 0.1 for f in run(lines, [], ring)), r            # 가운데 칸은 후보가 아님
+        assert any(dist(f, EMPTY) < 0.001 for f in run(lines, [], np.zeros((0, 2))))   # 물체가 없으면 후보
+
+
 def test_non_pinky_neighbors():
     occ = np.vstack([face(0.30, 0.48, -0.17), face(0.72, 0.90, -0.17)])             # 이웃 칸의 물체, 나눔 선 5 mm 앞까지
     f = run([LANE, CURB, div(0.485), div(0.715)], [], occ)[0]
@@ -95,7 +105,7 @@ def test_camera_sets_position():
     lines = [LANE, CURB, div(0.735)]                                                # 라이다 빈 공간 중심과 20 mm 차이
     f = run(lines, CARS, np.zeros((0, 2)))[0]
     assert f.src["check"] == "cam+lidar" and abs(dist(f, EMPTY) - 0.020) < 1e-6
-    old = fuse(lines, [to_map(c) for c in CARS], to_map((0.3, 0.0)) + (ROT,))[0]    # occ 없음 = 이전 규칙
+    old = fuse(lines, [to_map(c) for c in CARS], to_map((0.3, 0.0)) + (ROT,), FP)[0]  # occ 없음 = 이전 규칙
     assert old.src["check"] == "lidar(cam mismatch)"
 
 

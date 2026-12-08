@@ -25,6 +25,8 @@
         이웃 나눔 선 간격이 칸 하나 길이 범위를 넘으면 칸 k 개로 나눔 (len_min ~ len_max 에 맞는 k 가 하나일 때만,
         나눈 자리의 변 출처 = pitch). 안 보인 나눔 선 (예: 이웃 물체에 가려짐) 자리를 잰 간격으로 정함
       - 후보 순서: check (cam+lidar > cam only > lidar) -> 카메라로 본 앞뒤 변 수 -> 로봇에서 가까운 것
+      차선 쪽 선 고르기 (pick, frame, classify) 는 lane_frame.py, 차선 기준 (LaneRef) 은 lane_ref.py,
+      나눔 선 기억 (DividerMemory) 은 divider_memory.py, 설정값과 칸 자료 (FusionParams, FusedSlot, Lines) 는 fusion_params.py
       pick_along: 후보 중 check 가 맞는 것을 차선 방향 순서로 세어 n 번째 (빈 칸이 여럿일 때 칸 고르기)
       결과 FusedSlot: 중심, 방향 (로봇 진행 방향 쪽), 길이, 폭, side (+1 = 칸이 진행 방향 오른쪽), 변별 출처 + check
       diag (dict) 를 넘기면 reason 을 채움: ok / no lane line (나란한 선 수, 가장 긴 길이) / no raw cands (나눔 선 수,
@@ -35,88 +37,17 @@
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
-from dataclasses import dataclass                                                   # 파라미터 묶음
 import math                                                                         # 각도
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np                                                                  # 벡터
 
-
-@dataclass
-class FusionParams:
-    width:  float = 0.120                                                           # 표준 칸 폭 (m)
-    length: float = 0.230                                                           # 표준 칸 길이 (m)
-    tol_w:  float = 0.025                                                           # 폭 허용 (m)
-    tol_l:  float = 0.035                                                           # 길이 허용 (m)
-    car_hl: float = 0.059                                                           # 이웃 차 반 길이 (m)
-    min_lane: float = 0.15                                                          # 차선 쪽 선 최소 길이 (m)
-    par_deg: float = 10.0                                                           # 나란함 / 수직 판정 (deg)
-    overlap: float = 0.005                                                          # 차체가 칸에 들어와도 되는 깊이 (m)
-    agree:  float = 0.010                                                           # 카메라 칸과 라이다 칸 중심 일치 허용 (m)
-    lane_deg: float = 15.0                                                          # 차선 쪽 선 = 로봇 진행 방향과 이 각도 안
-    lane_merge: float = 0.010                                                       # 기준 선과 이 안의 나란한 조각 = 같은 차선 쪽 선
-    occ_margin: float = 0.010                                                       # 칸 안쪽 여유 (m, 선 위·이웃 물체 가장자리는 봐줌)
-    size_free: bool = False                                                         # True = 표준 크기 없이 잰 네 변만
-    len_min: float = 0.177                                                          # size_free 칸 길이 하한 (로봇 118 x 1.5)
-    len_max: float = 0.295                                                          # size_free 칸 길이 상한 (로봇 x 2.5)
-    wid_min: float = 0.120                                                          # size_free 칸 폭 하한 (로봇 110 + 10 mm)
-    wid_max: float = 0.220                                                          # size_free 칸 폭 상한 (로봇 폭 x 2)
-    div_merge: float = 0.015                                                        # 기억: 이 안의 나눔 선 = 같은 선 (m)
-    div_hits: int = 2                                                               # 기억: 이만큼 본 나눔 선만 씀 (영상 수)
-
-
-@dataclass
-class FusedSlot:
-    cx: float                                                                       # 칸 중심 x (지도, m)
-    cy: float                                                                       # 칸 중심 y (지도, m)
-    yaw: float                                                                      # 칸 길이 방향 (rad)
-    length: float                                                                   # 길이 (m)
-    width: float                                                                    # 폭 (m)
-    side: int                                                                       # +1 = 진행 방향 오른쪽
-    src: dict                                                                       # 변별 출처 lane/curb/near/far
-
-
-def frame(lines, robot, fp):
-    """Return (e, n, t0, lane s-range) of the lane-side line whose segment is nearest to robot (x, y, yaw)."""
-    best, lim, p = None, math.cos(math.radians(fp.lane_deg)), np.array(robot[:2])
-    for th, d, s0, s1 in lines:
-        m, u = np.array([-math.sin(th), math.cos(th)]), np.array([math.cos(th), math.sin(th)])
-        r = m @ p - d                                                               # 로봇 -> 선 (부호 있는 거리)
-        q = m * d + u * min(s1, max(s0, float(u @ p)))                              # 선분 위 가장 가까운 점
-        dist = float(np.hypot(*(p - q)))                                            # 로봇 -> 선분 거리
-        along = abs(math.cos(th - robot[2])) >= lim                                 # 진행 방향과 나란함
-        if along and s1 - s0 >= fp.min_lane and (best is None or dist < best[5]):
-            best = (th, d, r, s0, s1, dist)
-    if best is None:
-        return None
-    th, d, r = best[:3]
-    u = np.array([math.cos(th), math.sin(th)])
-    flip = u @ [math.cos(robot[2]), math.sin(robot[2])] < 0                         # 로봇 진행 방향 쪽으로
-    e = -u if flip else u
-    n = -math.copysign(1.0, r) * np.array([-math.sin(th), math.cos(th)])            # 로봇 반대쪽 = 칸 쪽
-    t_best, segs = float(n @ (np.array([-math.sin(th), math.cos(th)]) * d)), []
-    for th2, d2, a0, a1 in lines:                                                   # 같은 차선 쪽 선 조각 묶기
-        u2, m2 = np.array([math.cos(th2), math.sin(th2)]), np.array([-math.sin(th2), math.cos(th2)]) * d2
-        p0, p1 = m2 + u2 * a0, m2 + u2 * a1                                         # 끝점
-        if abs(u2 @ n) < math.sin(math.radians(fp.par_deg)) and abs((p0 + p1) / 2 @ n - t_best) < fp.lane_merge:
-            segs.append((float((p0 + p1) / 2 @ n), a1 - a0, sorted((float(p0 @ e), float(p1 @ e)))))
-    t0 = sum(t * w for t, w, _ in segs) / sum(w for _, w, _ in segs)                # 길이 가중 평균
-    return e, n, t0, (min(q[0] for _, _, q in segs), max(q[1] for _, _, q in segs))
-
-
-def classify(lines, e, n, t0, fp):
-    """Return (t of parallel lines, (s, t-range) of perpendicular lines) in the slot frame."""
-    par, per = [], []
-    for th, d, s0, s1 in lines:
-        u = np.array([math.cos(th), math.sin(th)])
-        m = np.array([-math.sin(th), math.cos(th)]) * d
-        a, b = m + u * s0, m + u * s1                                               # 끝점
-        if abs(u @ n) < math.sin(math.radians(fp.par_deg)):
-            par.append(float((a + b) / 2 @ n - t0))
-        elif abs(u @ e) < math.sin(math.radians(fp.par_deg)):
-            ta, tb = sorted((a @ n - t0, b @ n - t0))
-            per.append((float((a + b) / 2 @ e), ta, tb))
-    return par, per
+# --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.divider_memory import merge_close                  # 가까운 값 묶기
+from pinky_wall_parking_maneuver.fusion_params import FusedSlot                     # 결과 칸
+from pinky_wall_parking_maneuver.fusion_params import FusionParams                  # 설정값
+from pinky_wall_parking_maneuver.lane_frame import classify                         # 나란한 선 / 수직인 선
+from pinky_wall_parking_maneuver.lane_frame import frame                            # 차선 쪽 선 좌표
 
 
 def why(diag, reason, **counts):
@@ -124,52 +55,6 @@ def why(diag, reason, **counts):
     if diag is not None:
         diag.clear()
         diag.update(reason=reason, **counts)
-
-
-def merge_close(vals, tol):
-    """Return sorted values with neighbors closer than tol replaced by their mean."""
-    out = []
-    for v in sorted(vals):
-        if out and v - out[-1][-1] < tol:
-            out[-1].append(v)
-        else:
-            out.append([v])
-    return [sum(g) / len(g) for g in out]
-
-
-class DividerMemory:
-    """Remember divider lines (where they cross the lane-side line) and curb widths seen during one search."""
-
-    def __init__(self, fp):
-        self.fp, self.pts, self.widths = fp, [], []                                 # [x, y, 본 수], 잰 폭
-
-    def update(self, lines, robot):
-        """Add the dividers and curb width of the current map lines (size_free rules)."""
-        fr = frame(lines, robot, self.fp)
-        if fr is None:
-            return
-        e, n, t0, _ = fr
-        par, per = classify(lines, e, n, t0, self.fp)
-        curb = [t for t in par if self.fp.wid_min <= t <= self.fp.wid_max]
-        if curb:
-            self.widths.append(min(curb))
-        lim = min(curb) if curb else self.fp.wid_max
-        for s in merge_close([s for s, ta, tb in per if tb > 0.0 and ta < lim], self.fp.div_merge):
-            p = e * s + n * t0                                                      # 나눔 선 x 차선 쪽 선
-            near = [q for q in self.pts if math.hypot(q[0] - p[0], q[1] - p[1]) < self.fp.div_merge]
-            if near:
-                q = near[0]
-                q[0], q[1], q[2] = (q[0] * q[2] + p[0]) / (q[2] + 1), (q[1] * q[2] + p[1]) / (q[2] + 1), q[2] + 1
-            else:
-                self.pts.append([float(p[0]), float(p[1]), 1])
-
-    def divs(self, e):
-        """Return the lane-direction positions (s along e) of dividers seen at least div_hits times."""
-        return [float(np.array(q[:2]) @ e) for q in self.pts if q[2] >= self.fp.div_hits]
-
-    def width(self):
-        """Return the median measured curb width, or None."""
-        return float(np.median(self.widths)) if self.widths else None
 
 
 def fuse(lines, cars, robot, fp=None, diag=None, occ=None, mem=None):

@@ -12,8 +12,8 @@ import numpy as np                                                              
 from pinky_wall_parking_vision.line_map import LineMap                              # 선 지도
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.fusion_params import FusionParams                  # 칸 규격
 from pinky_wall_parking_maneuver.row_end import row_end                             # 시험 대상
-from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # 칸 규격
 
 FP, LANE_Y, X0 = FusionParams(), -0.140, 0.255                                      # 차선 쪽 선 y, 시작 x
 

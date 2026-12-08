@@ -5,12 +5,13 @@
      칸 확정 -> slot_parallel/goal. 시작은 /slot_search/start
   2. slot_parallel_node: goal 을 받아 정지 관측 -> 칸 경로 계획 -> 차량식 추종 -> 마무리 정렬
      (search_only:=true 면 띄우지 않음: 탐색만 하고 멈춤, 선 검출 시험용)
-- 시뮬 launch (slot_parallel_sim) 와 같은 칸 규격. 차이: 시뮬·평가·republish 없음, use_sim_time false,
+- 시뮬 launch (slot_parallel_sim) 와 차이: 시뮬·평가·republish 없음, use_sim_time false, 칸 규격 = 실물 판 (아래 slot_length),
   영상 = 핑키 camera/image_raw/compressed, 라이다 = 핑키 /scan, 로봇별 값 (ROBOTS) = 라이다 장착 각도·근거리 보정·카메라 파일
 - 판·주차장 크기는 쓰지 않음: 주차 노드가 칸 밖 계획 범위를 찾은 칸 기준으로 정함 (slot_parallel.plan_area)
 - 실험 (칸을 아는 주차, /slot_parallel/start) 전용: slot_x / slot_y (칸 중심), start_y / start_yaw (출발), slot_length.
   탐색으로 goal 을 받으면 쓰지 않음 (칸 위치·크기 = 탐색이 잰 값)
-인자: robot (ROBOTS 키), slot_length, style, entry_gear, slot_x, slot_y, start_y, start_yaw, keep_lines,
+인자: robot (ROBOTS 키), slot_length / slot_width (표준 칸 길이·폭 m = 선 가운데 간격, 기본 = fusion_params.FusionParams),
+      style, entry_gear, slot_x, slot_y, start_y, start_yaw, keep_lines,
       tol_x, line_margin (keep_lines 칸 선 여유 m, 기본 0.006 = 시뮬 시험 값), search_only, pick,
       max_dist (탐색 거리 상한 m, 기본 1.0 = 칸 C (출발에서 약 1.085 m) 도 찾게. 줄 끝 판정 전 안전 한도),
       cruise_v (탐색 속도 m/s, 비우면 노드 기본 0.03),
@@ -33,8 +34,11 @@ from launch.actions import OpaqueFunction                                       
 from launch.substitutions import LaunchConfiguration                                # 인자 값 읽기
 from launch_ros.actions import Node                                                 # 노드 실행
 
+# --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.fusion_params import FusionParams                  # 표준 칸 크기 (한 곳)
+
 ROBOTS    = {"pinky1": (-2.2, "camera_pinky1.yaml")}                                # 로봇 -> (라이다 yaw 보정 deg, 카메라 파일)
-NODE_ARGS = [("robot", "pinky1"), ("slot_length", "0.230"),
+NODE_ARGS = [("robot", "pinky1"), ("slot_length", str(FusionParams.length)), ("slot_width", str(FusionParams.width)),
              ("style", "multi"), ("entry_gear", "1"), ("slot_x", "0.360"), ("slot_y", "-0.330"),
              ("start_y", "-0.160"), ("start_yaw", ""), ("keep_lines", "true"), ("tol_x", ""),
              ("line_margin", "0.006"), ("search_only", "false"), ("pick", "0"),
@@ -65,7 +69,8 @@ def setup(context):
                   output="screen",
                   parameters=[{"use_sim_time": False, "slot_side": 1, **lidar, "compressed": True,
                                "image_topic": "camera/image_raw/compressed", "camera_file": cam_path,
-                               "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"]),
+                               "slot_length": float(arg["slot_length"]), "slot_width": float(arg["slot_width"]),
+                               "pick": int(arg["pick"]),
                                "size_free": arg["size_free"].lower() == "true",
                                **{k: float(arg[k]) for k in ("max_dist", "cruise_v") if arg[k]}}])]  # 비우면 노드 기본
     if arg["search_only"].lower() != "true":                                        # 주차 노드 (goal 을 받으면 주차)

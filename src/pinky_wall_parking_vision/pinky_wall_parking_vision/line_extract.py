@@ -42,8 +42,8 @@ import numpy as np                                                              
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_vision.camera_model import Camera                           # 카메라 모델
+from pinky_wall_parking_vision.line_fit import fit_lines                            # 직선 맞춤
 from pinky_wall_parking_vision.line_slot import find_slots                          # 칸 조건
-from pinky_wall_parking_vision.line_slot import fit_lines                           # 직선 검출
 from pinky_wall_parking_vision.line_slot import line_mask                           # 파란 픽셀 (color)
 from pinky_wall_parking_vision.line_slot import LineParams                          # 검출 파라미터
 from pinky_wall_parking_vision.line_slot import occluder_mask                       # 이웃 차 영역

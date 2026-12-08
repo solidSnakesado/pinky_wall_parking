@@ -21,8 +21,8 @@ import pytest                                                                   
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.car_path import CarParams                          # 차량 파라미터
 from pinky_wall_parking_maneuver.car_path import PathFollower                       # 시험 대상
+from pinky_wall_parking_maneuver.obstacles import Obb                               # 이웃 상자
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 차체 치수
-from pinky_wall_parking_maneuver.slot_parallel import neighbor_boxes                # 이웃 차 상자
 from pinky_wall_parking_maneuver.slot_parallel import plan_area                     # 계획 범위
 from pinky_wall_parking_maneuver.slot_parallel import plan_slot_parallel            # 주차 계획
 from pinky_wall_parking_maneuver.slot_parallel import Slot                          # 칸
@@ -36,7 +36,8 @@ START  = (0.06, -0.061, 0.0)
 
 def plan(entry_gear):
     sp = SlotParams(length=0.230, keep_lines=True, line_margin=0.004, tol_x=0.005, entry_gear=entry_gear)
-    nbs, _ = neighbor_boxes([(0.387, -0.2), (0.847, -0.2)], SLOT, sp, OP, 0.05)
+    hl, hw = (OP.body_x[1] - OP.body_x[0]) / 2, OP.body_w                           # 앞뒤 이웃 = 핑키 크기 상자 (그때 경로 재현)
+    nbs = [Obb(x, -0.2, 0.0, hl, hw) for x in (0.387, 0.847)]
     return plan_slot_parallel(START, SLOT, nbs, plan_area(START, SLOT, sp), CP, OP, sp)
 
 

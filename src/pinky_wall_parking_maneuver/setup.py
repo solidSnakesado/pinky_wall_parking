@@ -19,7 +19,7 @@ setup(
     zip_safe=True,
     maintainer='sado',
     maintainer_email='52153542+solidSnakesado@users.noreply.github.com',
-    description='Car-like parking maneuvers (Reeds-Shepp, T parking)',
+    description='Slot search and parallel parking (Reeds-Shepp, Hybrid A*)',
     license='Apache-2.0',
     extras_require={
         'test': [
@@ -28,7 +28,6 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            't_parking_node = pinky_wall_parking_maneuver.t_parking_node:main',
             'slot_parallel_node = pinky_wall_parking_maneuver.slot_parallel_node:main',
             'slot_parallel_eval = pinky_wall_parking_maneuver.slot_parallel_eval:main',
             'slot_search_node = pinky_wall_parking_maneuver.slot_search_node:main',

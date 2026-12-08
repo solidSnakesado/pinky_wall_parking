@@ -21,7 +21,6 @@ import math                                                                     
 from geometry_msgs.msg import PoseStamped                                           # 정답 자세
 from nav_msgs.msg import Odometry                                                   # odom
 import numpy as np                                                                  # 거리 계산
-import rclpy                                                                        # ROS 2 파이썬
 from rclpy.node import Node                                                         # 노드 기본 클래스
 from rclpy.time import Time                                                         # tf 최신
 from std_msgs.msg import String                                                     # 상태
@@ -32,13 +31,13 @@ from tf2_ros import TransformListener                                           
 from pinky_wall_parking_maneuver.obstacles import obb_overlap                       # 겹침 검사
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 차체 치수
 from pinky_wall_parking_maneuver.obstacles import robot_obb                         # 차체 상자
-from pinky_wall_parking_maneuver.ros_helpers import spin                            # Ctrl+C, launch 종료 처리 spin
+from pinky_wall_parking_maneuver.pose_math import yaw_of                            # 쿼터니언 -> yaw
+from pinky_wall_parking_maneuver.ros_helpers import declare                         # dataclass 파라미터
+from pinky_wall_parking_maneuver.ros_helpers import run                             # 노드 실행 (Ctrl+C 처리)
 from pinky_wall_parking_maneuver.slot_parallel import line_intrusion                # 칸 선 침범 깊이
 from pinky_wall_parking_maneuver.slot_parallel import side_overshoot                # 폭 방향 선 넘침
 from pinky_wall_parking_maneuver.slot_parallel import Slot                          # 칸
 from pinky_wall_parking_maneuver.slot_parallel import SlotParams                    # 칸 파라미터
-from pinky_wall_parking_maneuver.t_parking_node import declare                      # dataclass 파라미터
-from pinky_wall_parking_maneuver.t_parking_node import yaw_of                       # 쿼터니언 -> yaw
 
 ACTIVE = ("DRIVE", "ALIGN")                                                         # 평가하는 상태
 END    = ("DONE", "STOP", "FAIL")                                                   # 요약을 내는 상태 (앞부분)
@@ -183,10 +182,4 @@ class SlotParallelEval(Node):
 
 
 def main(args=None):
-    rclpy.init(args=args)
-    node = SlotParallelEval()
-    try:
-        spin(node)
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+    run(SlotParallelEval, args)

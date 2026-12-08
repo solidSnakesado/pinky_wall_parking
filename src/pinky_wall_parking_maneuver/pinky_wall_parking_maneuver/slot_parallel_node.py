@@ -1,9 +1,9 @@
 """src/pinky_wall_parking_maneuver/pinky_wall_parking_maneuver/slot_parallel_node.py - 라인 평행 칸 주차 (ROS 2 노드)
 
-역할: 라이다로 앞뒤 이웃 (핑키 원통 또는 모양 무관 물체) 을 찾고 평행 칸 경로 (slot_parallel) 를 만들어 차량식으로 따라가 주차한다.
+역할: 라이다가 본 물체 격자로 찬 이웃 칸과 칸 둘레 물체 (모양 무관, slot_neighbors) 를 정하고 평행 칸 경로 (slot_parallel) 를 만들어 차량식으로 따라가 주차한다.
 - 구독: odom, scan, tf, 탐색이 넘긴 칸 (slot_goal.GoalInbox: goal, goal_size, goal_cars, goal_occ). 발행:
   cmd_vel, slot_parallel/state, slot_parallel/path. 서비스: slot_parallel/start (Trigger)
-방법: OBSERVE (정지, 퍼크 -> 이웃 핑키 OBB, 물체 격자 -> 물체 상자) -> PLAN -> DRIVE -> ALIGN -> DONE. 탐색이 이웃 차를 넘기면 OBSERVE 생략, PLAN 은
+방법: OBSERVE (정지, 스캔 -> 물체 격자) -> PLAN -> DRIVE -> ALIGN -> DONE. 탐색이 이웃 차를 넘기면 OBSERVE 생략, PLAN 은
       칸 안 경로부터 (settle 과 겹침). DRIVE 의 앞보기보다 짧은 기어와 ALIGN 은 방향 추종 (fine). 안전 정지 = self_filter
       (odom 끊김, 차체에 닿는 스캔 점, 들린 앞판이 가리면 PAUSE 뒤 재개). 칸 = 파라미터 (실험) 또는 goal (탐색 칸, 크기 = 같은 시각 goal_size)
 실행: slot_parallel_sim.launch.py / slot_parallel_real.launch.py (탐색과 함께), 실험은 /slot_parallel/start 호출
@@ -20,10 +20,8 @@ from geometry_msgs.msg import Twist                                             
 from nav_msgs.msg import Odometry                                                   # odom
 from nav_msgs.msg import Path                                                       # 경로 표시
 from pinky_wall_parking_perception.line_extraction import REAL_NEAR                 # 실물 근거리 보정표
-import rclpy                                                                        # ROS 2 파이썬
 from rclpy.node import Node                                                         # 노드 기본 클래스
 from rclpy.qos import qos_profile_sensor_data                                       # 센서 QoS
-from rclpy.signals import SignalHandlerOptions                                      # Ctrl+C 직접 처리
 from sensor_msgs.msg import LaserScan                                               # 라이다
 from std_msgs.msg import String                                                     # 상태
 from std_srvs.srv import Trigger                                                    # 시작 요청
@@ -34,27 +32,25 @@ from tf2_ros import TransformListener                                           
 from pinky_wall_parking_maneuver.car_path import CarParams                          # 차량 파라미터
 from pinky_wall_parking_maneuver.car_path import PathFollower                       # 경로 추종
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 장애물 파라미터
-from pinky_wall_parking_maneuver.obstacles import PuckTrack                         # 퍼크 누적
-from pinky_wall_parking_maneuver.obstacles import split_scan                        # 퍼크 / 나머지
 from pinky_wall_parking_maneuver.occupancy import LidarView                         # 물체 격자 (모양 무관)
-from pinky_wall_parking_maneuver.ros_helpers import compose                         # 자세 곱
+from pinky_wall_parking_maneuver.pose_math import compose                           # 자세 곱
+from pinky_wall_parking_maneuver.pose_math import scan_points                       # 스캔 점
+from pinky_wall_parking_maneuver.pose_math import yaw_of                            # 쿼터니언 -> yaw
+from pinky_wall_parking_maneuver.ros_helpers import declare                         # dataclass 파라미터
 from pinky_wall_parking_maneuver.ros_helpers import lidar_mount                     # 라이다 장착 자세
 from pinky_wall_parking_maneuver.ros_helpers import path_msg                        # 경로 메시지
-from pinky_wall_parking_maneuver.ros_helpers import scan_points                     # 스캔 점
-from pinky_wall_parking_maneuver.ros_helpers import spin                            # Ctrl+C 처리 spin
+from pinky_wall_parking_maneuver.ros_helpers import run                             # 노드 실행 (Ctrl+C 처리)
 from pinky_wall_parking_maneuver.ros_helpers import twist                           # 속도 명령
 from pinky_wall_parking_maneuver.self_filter import SelfFilter                      # 안전 정지 (자기 몸 제외)
 from pinky_wall_parking_maneuver.slot_goal import GoalInbox                         # 탐색이 넘긴 칸 정보
+from pinky_wall_parking_maneuver.slot_neighbors import neighbor_boxes               # 찬 칸·물체 상자 (모양 무관)
 from pinky_wall_parking_maneuver.slot_parallel import line_intrusion                # 칸 선 침범 깊이
-from pinky_wall_parking_maneuver.slot_parallel import neighbor_boxes                # 이웃 상자 (핑키 / 물체)
 from pinky_wall_parking_maneuver.slot_parallel import plan_align                    # 마무리 정렬
 from pinky_wall_parking_maneuver.slot_parallel import plan_area                     # 칸 밖 계획 범위
 from pinky_wall_parking_maneuver.slot_parallel import plan_inside                   # 칸 안 경로 (먼저 계산)
 from pinky_wall_parking_maneuver.slot_parallel import plan_slot_parallel            # 칸 경로
 from pinky_wall_parking_maneuver.slot_parallel import Slot                          # 칸
 from pinky_wall_parking_maneuver.slot_parallel import SlotParams                    # 칸 파라미터
-from pinky_wall_parking_maneuver.t_parking_node import declare                      # dataclass 파라미터
-from pinky_wall_parking_maneuver.t_parking_node import yaw_of                       # 쿼터니언 -> yaw
 
 
 class SlotParallelNode(Node):
@@ -65,11 +61,11 @@ class SlotParallelNode(Node):
         self.sp, self.goal_t, self.inbox = self.sp0, None, GoalInbox(self, self.on_goal)
         self.p = p = {n: self.declare_parameter(n, v).value for n, v in (
             ("slot_x", 0.600), ("slot_y", -0.200), ("slot_yaw_deg", 0.0), ("slot_side", 1), ("observe_time", 2.0),
-            ("assoc", 0.08), ("stop_margin", 0.003), ("odom_timeout", 0.5), ("max_align", 3), ("settle", 0.5),
+            ("stop_margin", 0.003), ("odom_timeout", 0.5), ("max_align", 3), ("settle", 0.5),
             ("laser_yaw_offset_deg", 0.0), ("near_correction", False), ("align_yaw_len", 0.02))}
         self.slot, self.phase = Slot(p["slot_x"], p["slot_y"], math.radians(p["slot_yaw_deg"]), p["slot_side"]), "IDLE"
         self.odom, self.odom_t, self.pts, self.lidar = None, 0.0, None, None        # 최신 odom, 닿을 수 있는 점, 라이다 tf
-        self.track, self.t0, self.gears, self.follow = None, 0.0, None, None        # 퍼크, 관측 시작, 경로, 추종
+        self.t0, self.gears, self.follow = 0.0, None, None                          # 관측 시작, 경로, 추종
         self.view = None                                                            # 관측 중 물체 격자 (odom)
         self.nbs, self.aligns, self.intr = [], 0, 0.0                               # 이웃 상자, 정렬 횟수, 침범 (m)
         self.fine = replace(self.cp, goal_tol=0.001, yaw_len=p["align_yaw_len"])    # 짧은 경로: 방향 추종, 끝 1 mm
@@ -100,17 +96,16 @@ class SlotParallelNode(Node):
         if self.lidar is None:
             return
         self.pts = self.guard.update(msg, self.lidar, self.odom, self.now())        # 닿을 수 있는 점 (odom, 자기 몸 제외)
-        if self.phase == "OBSERVE":                                                 # 스캔 점 (odom) -> 퍼크
+        if self.phase == "OBSERVE":                                                 # 스캔 점 (odom) -> 물체 격자
             sensor = compose(self.odom, self.lidar)                                 # 라이다 odom 자세
             pts = scan_points(msg, sensor, REAL_NEAR if self.p["near_correction"] else None)
-            self.track.update(split_scan(pts, sensor[:2], self.op)[0])
             self.view.update(pts, sensor[:2])                                       # 모양 무관 물체 격자
 
     def on_start(self, request, response, goal_t=None):
         if self.odom is None or self.phase in ("OBSERVE", "PLAN", "DRIVE", "ALIGN"):
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
-        self.track, self.t0, self.aligns, self.intr, self.guard.paused = PuckTrack(self.op), self.now(), 0, 0.0, None
+        self.t0, self.aligns, self.intr, self.guard.paused = self.now(), 0, 0.0, None
         self.view = LidarView(self.op)
         self.sp, self.goal_t = self.sp0, goal_t                                     # goal 시각 (없음 = 실험 칸)
         self.set_phase("OBSERVE")
@@ -122,8 +117,8 @@ class SlotParallelNode(Node):
         res = self.on_start(None, Trigger.Response(), t)                            # 크기·이웃 차는 같은 시각의 inbox
         self.get_logger().info(f"goal ({pose[0]:.3f}, {pose[1]:.3f}, {math.degrees(pose[2]):.1f} deg): {res.message}")
 
-    def plan(self, pucks, occ):
-        nbs, notes = neighbor_boxes(pucks, self.slot, self.sp, self.op, self.p["assoc"], occ)  # 앞뒤 이웃 칸 상자
+    def plan(self, occ):
+        nbs, notes = neighbor_boxes(occ, self.slot, self.sp)                        # 찬 칸 사각형 + 그 밖의 잰 격자
         t, why = self.now(), {}                                                     # 계획 시작, 실패 이유
         self.nbs, inside = nbs, plan_inside(self.slot, nbs, self.op, self.sp)       # 칸 안: 출발 자세와 무관 (멈추는 동안)
         time.sleep(max(0.0, self.p["settle"] - (self.now() - self.t0)))             # 다 멈춘 자세에서 칸 밖 계획
@@ -146,9 +141,8 @@ class SlotParallelNode(Node):
                     return self.stop("FAIL no slot size")
                 self.sp = replace(self.sp0, **dict(zip(("length", "width"), box.sizes[self.goal_t])))
             self.set_phase("PLAN")
-            pucks = self.track.pucks() if got is None else got                     # 원통 (이웃 핑키)
             occ = box.occ.get(self.goal_t, []) if got is not None else self.view.occupied().tolist()  # 물체 격자
-            threading.Thread(target=self.plan, args=(pucks, occ), daemon=True).start()
+            threading.Thread(target=self.plan, args=(occ,), daemon=True).start()
         elif self.phase == "PLAN":
             self.cmd_pub.publish(Twist())                                           # 계획 중 정지
         elif self.phase == "READY":
@@ -196,11 +190,4 @@ class SlotParallelNode(Node):
 
 
 def main(args=None):
-    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)           # Ctrl+C 뒤에도 발행 가능
-    node = SlotParallelNode()
-    try:
-        spin(node)                                                                  # Ctrl+C 를 0.1 s 안에 받음
-    finally:
-        node.halt()                                                                 # Ctrl+C 에도 정지 명령
-        node.destroy_node()
-        rclpy.try_shutdown()
+    run(SlotParallelNode, args, halt=True)

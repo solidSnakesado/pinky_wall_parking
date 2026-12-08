@@ -13,9 +13,7 @@
         line_margin = 그 사각형을 칸 쪽으로 늘린 여유 (인식·추종 오차 흡수, 장애물 부풀리기). line_intrusion 은 원래 선 기준
       line_intrusion = 차체가 이웃 칸 안으로 들어간 깊이 (칸 띠로 자른 차체 다각형, 주행 감시용).
       side_overshoot = 차체가 칸 폭 방향 선 (차선 쪽 / 연석 쪽) 을 넘은 깊이 (끝 자세 평가용).
-      neighbor_boxes = 앞뒤 이웃 칸마다: 칸 중심 assoc 안의 라이다 원통 -> 이웃 핑키 상자 (칸 방향).
-        원통이 없으면 그 칸 띠 안의 라이다 물체 격자 (occ, 모양 무관: 종이 블럭, 상자, 기둥 ...) 가 min_cells 개 이상일 때
-        물체 상자 = 칸 방향으로 점들이 덮는 앞뒤 범위 x (연석 선 ~ 가장 차선 쪽 점) (라이다는 차선 쪽 면만 보므로 연석까지 참).
+      이웃 칸 상자 (neighbor_boxes, object_box) 는 slot_neighbors.py
       plan_inside = 칸 안 경로만 먼저 (출발 자세와 무관: 로봇이 멈추는 동안 계산해 plan_slot_parallel 의 inside 로 넘김).
       plan_area = 칸 밖 계획 범위 (칸과 출발 자세 둘레, 칸 길이의 area 배). 판·주차장 크기는 쓰지 않음.
       max_gears = 전체 기어 수 상한. 넘으면 못 들어가는 칸 (짧은 왕복 수십 번은 추종기가 따라가지 못함:
@@ -164,51 +162,6 @@ def line_intrusion(pose, slot, sp, op):
         if not pts:
             return 0.0
     return max(0.0, max(abs(x) for x, _ in pts) - sp.length / 2)                    # 나눔 선 밖 깊이
-
-
-def object_box(occ, slot, sx, sp, cell=0.01, min_cells=2, lane_tol=0.02, reach=0.01):
-    """Return (Obb, cells, gap m) for occupied cells (world) in the neighbor slot at slot-frame x sx, or None.
-
-    Cells count when they lie in the slot strip (curb side to lane line + lane_tol) and on the neighbor's side of the
-    shared divider (from reach inside our slot to 1.5 slot lengths away). The box spans their extent along the slot and,
-    across it, from the curb line to the cell nearest the lane (the lidar sees only the lane-side face).
-    gap = how far the nearest cell stays from the shared divider line (negative = it pokes into our slot).
-    """
-    s, half = (1.0 if sx > 0 else -1.0), cell / 2
-    pts = [slot.to_slot((x, y, 0.0))[:2] for x, y in occ]
-    pts = [(x, y) for x, y in pts if -sp.width / 2 <= y <= sp.width / 2 + lane_tol
-           and sp.length / 2 - reach <= s * x <= 1.5 * sp.length]
-    if len(pts) < min_cells:
-        return None
-    x0, x1 = min(x for x, _ in pts) - half, max(x for x, _ in pts) + half
-    y0, y1 = -sp.width / 2, max(y for _, y in pts) + half
-    cx, cy, _ = slot.to_world(((x0 + x1) / 2, (y0 + y1) / 2, 0.0))
-    gap = (x0 if s > 0 else -x1) - sp.length / 2
-    return Obb(cx, cy, slot.yaw, (x1 - x0) / 2, (y1 - y0) / 2), len(pts), gap
-
-
-def neighbor_boxes(pucks, slot, sp, op, assoc, occ=()):
-    """Return (boxes, notes): a box (slot yaw) per occupied front / rear neighbor slot.
-
-    A puck within assoc of the neighbor slot center gives a Pinky box; otherwise occupied lidar cells (occ, world,
-    any shape) in that slot give an object box (object_box).
-    """
-    hl, hw = (op.body_x[1] - op.body_x[0]) / 2, op.body_w                           # 핑키 반치수
-    boxes, notes = [], []
-    for sx in (-sp.length, sp.length):
-        ex, ey, ea = slot.to_world((sx, 0.0, 0.0))                                  # 이웃 칸 중심
-        d = [math.hypot(c[0] - ex, c[1] - ey) for c in pucks]                       # 원통까지 거리
-        k = min(range(len(d)), key=d.__getitem__) if d else None
-        if k is not None and d[k] <= assoc:
-            boxes.append(Obb(float(pucks[k][0]), float(pucks[k][1]), ea, hl, hw))
-            notes.append(f"slot ({ex:.3f}, {ey:.3f}): neighbor {d[k] * 1000:.1f} mm away")
-            continue
-        obj = object_box(occ, slot, sx, sp)                                         # 원통 없음 -> 모양 무관 물체
-        if obj is not None:
-            boxes.append(obj[0])
-        notes.append(f"slot ({ex:.3f}, {ey:.3f}): " + (f"object {obj[1]} cells, {obj[2] * 1000:.1f} mm from line"
-                     if obj is not None else "no neighbor"))
-    return boxes, notes
 
 
 def plan_align(pose, slot, neighbors, car, op, sp=None):

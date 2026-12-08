@@ -13,7 +13,8 @@
   slot_y - start_y 를 넘김 (두 라인 장면 모두 YAML start = 원점)
 - start_yaw: 로봇 출발 방향 (deg, 장면 좌표, + = 왼쪽, 비우면 0). 노드에는 출발 기준 칸 자세 (위치를 -start_yaw 회전,
   slot_yaw_deg = -start_yaw) 를 넘김
-인자: scene (config 파일 이름), slot_length, style (multi / video), entry_gear (-1 후진 / +1 전진 진입), slot_x, slot_y,
+인자: scene (config 파일 이름), slot_length / slot_width (장면의 칸 길이·폭 m = 선 가운데 간격. 폭 기본 0.120 = 라인 장면 모두),
+      style (multi / video), entry_gear (-1 후진 / +1 전진 진입), slot_x, slot_y,
       start_x (로봇 출발 x m, 장면 좌표, 비우면 0), start_y, start_yaw, keep_lines (true = 칸 선 넘지 않기),
       use_gpu, viewer, camera, physics_config, rtf (배속, 기본 1 = 실시간. 2 = 시뮬 2 배 빠르게, scene_sim 참고),
       lidar_model (ideal = /scan 그대로 / real_c1 = 실물 특성 /scan_real + 노드 laser yaw -2.2°, 근거리 보정),
@@ -63,8 +64,8 @@ SIM_ARGS  = [("use_gpu", "true"), ("viewer", "true"), ("camera", "false"),
 LIDARS    = {"ideal": ("/scan", 0.0, False),                                        # 시뮬 모델 -> (스캔, yaw, 근거리)
              "real_c1": ("/scan_real", -2.2, True)}                                 # 짝을 launch 에서 고정
 DRIVES    = {"ideal": "cmd_vel", "real_pinky1": "/cmd_vel_cmd"}                     # 시뮬 모델 -> 노드 명령 토픽
-NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("style", "multi"),
-             ("entry_gear", "-1"), ("slot_x", "0.600"), ("slot_y", "-0.200"),
+NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("slot_width", "0.120"),
+             ("style", "multi"), ("entry_gear", "-1"), ("slot_x", "0.600"), ("slot_y", "-0.200"),
              ("start_y", ""), ("start_yaw", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
              ("search", "false"), ("line_margin", ""), ("compressed", "false"),
              ("pick", "0"), ("max_dist", ""), ("cruise_v", ""), ("start_x", ""),
@@ -111,7 +112,8 @@ def setup(context):
                 parameters=[{"use_sim_time": True, "slot_side": 1, "laser_yaw_offset_deg": yaw_off,
                              "near_correction": near, "compressed": jpeg,
                              "image_topic": "camera/image_raw/compressed" if jpeg else "camera/image_raw",
-                             "slot_length": float(arg["slot_length"]), "pick": int(arg["pick"]),
+                             "slot_length": float(arg["slot_length"]), "slot_width": float(arg["slot_width"]),
+                             "pick": int(arg["pick"]),
                              "size_free": arg["size_free"].lower() == "true",
                              **({"max_dist": float(arg["max_dist"])} if arg["max_dist"] else {}),
                              **({"cruise_v": float(arg["cruise_v"])} if arg["cruise_v"] else {})}])] if search else []

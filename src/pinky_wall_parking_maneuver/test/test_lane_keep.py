@@ -21,9 +21,9 @@ import pytest                                                                   
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.car_path import CarParams                          # 회전 반경
+from pinky_wall_parking_maneuver.fusion_params import FusionParams                  # lane_deg
 from pinky_wall_parking_maneuver.lane_keep import LaneKeep                          # 시험 대상
 from pinky_wall_parking_maneuver.obstacles import ObsParams                         # 차체 반폭
-from pinky_wall_parking_maneuver.slot_fusion import FusionParams                    # lane_deg
 
 ROT, OFF = math.radians(20), (0.3, -0.1)                                            # 장면 -> 지도
 V, K_YAW, DT = 0.03, 1.5, 0.05                                                      # 탐색 속도, 방향 이득, 주기

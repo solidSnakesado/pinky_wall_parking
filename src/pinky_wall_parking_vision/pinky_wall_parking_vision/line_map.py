@@ -5,13 +5,13 @@
 방법: (주차 칸 지도에 흔한 증거 격자 + 지도 맞춤 자세 보정)
       1. 사진마다 line_extract 선 마스크 (대비 기준, 이웃 차 상자 뺌) 와 보인 영역 (시야, near~far, 차에 안 가려진 바닥)
          을 위에서 본 격자로 만든다
-      2. 자세 보정 (correct, 기본 끔): 사진의 차선 쪽 선 (Hough 로 고른 뒤 띠 안 점 최소제곱) 을 지도 기준 선
+      2. 자세 보정 (correct, 기본 끔): 사진의 차선 쪽 선 (line_fit: 그 선의 칸 전체로 맞춘 선) 을 지도 기준 선
          (처음 ref_frames 장 평균) 과 비교해 방향·옆 위치 차이의 gain 배만큼 보정 (corr: odom -> 지도) 을 갱신.
          합성 시험: 한 장의 선 방향이 0.5~1 deg 흔들려, odom 이 맞을 때는 오히려 약 0.5 deg 오차를 만들고
          쏠림 3 deg/m 일 때는 마지막 방향 오차를 1.65 -> 0.3~0.8 deg 로 줄임 -> 실물 odom 측정 뒤 다시 판단.
          길이 방향 (차선을 따라) 은 이 선으로 보정되지 않음 (C 단계: 라이다 앞뒤 차로 보완)
       3. 보정된 자세로 두 격자를 지도 격자에 회전·이동 (warpAffine) 해서 센다 (선으로 보인 횟수, 보인 횟수)
-      4. 보인 횟수 >= min_seen, 선 비율 >= min_ratio 인 칸 = 선 -> line_slot.fit_lines / find_slots (지도 좌표)
+      4. 보인 횟수 >= min_seen, 선 비율 >= min_ratio 인 칸 = 선 -> line_fit.fit_lines / line_slot.find_slots (지도 좌표)
       오도메트리 오차는 움직인 거리만큼 쌓이므로 칸 근처 짧은 구간만 쌓고 탐색마다 새 지도로 시작한다
       clear_ahead: 선 끝 너머 바닥을 봤고 선이 없는지 (탐색의 줄 끝 판정, row_end)
       with_camera(px_tol=...): 영상 한 줄이 바닥 px_tol 보다 넓은 먼 바닥은 지도에 넣지 않음 (lp.far 를 카메라 모델로 줄임).
@@ -33,8 +33,8 @@ from pinky_wall_parking_vision.camera_model import Camera                       
 from pinky_wall_parking_vision.camera_model import load_camera                      # 로봇별 카메라 파일
 from pinky_wall_parking_vision.line_extract import ExtractParams                    # 선 뽑기 파라미터
 from pinky_wall_parking_vision.line_extract import line_top                         # 선 칸 마스크
+from pinky_wall_parking_vision.line_fit import fit_lines                            # 직선 맞춤
 from pinky_wall_parking_vision.line_slot import find_slots                          # 칸 조건
-from pinky_wall_parking_vision.line_slot import fit_lines                           # 직선 검출
 from pinky_wall_parking_vision.line_slot import LineParams                          # 검출 파라미터
 from pinky_wall_parking_vision.line_slot import occluder_mask                       # 이웃 차 영역
 from pinky_wall_parking_vision.line_slot import top_view                            # 바닥 역투영
@@ -50,7 +50,6 @@ class MapParams:
     max_d: float = 0.015                                                            # 한 번 보정 옆 위치 한도 (m)
     ref_frames: int = 2                                                             # 기준 선을 정하는 장 수
     correct: bool = False                                                           # 자세 보정 사용 (기본 끔, 아래 참고)
-    band: float = 0.006                                                             # 최소제곱 맞춤 띠 반폭 (m)
 
 
 def compose(a, b):
@@ -95,27 +94,14 @@ class LineMap:
             kw["lp"] = replace(lp, far=cam.depth_range(px_tol, lp.near, lp.far))
         return cls(cam=cam, **kw)
 
-    def lane(self, top, lines, pose):
-        """Return the lane-side line (map frame) seen in this image, or None (Hough guess -> least squares)."""
+    def lane(self, lines, pose):
+        """Return the lane-side line (map frame) seen in this image, or None (longest fitted line near the ref)."""
         cands = [align(to_map(ln[:2], pose), self.ref or (to_map(ln[:2], pose)[0], 0)) + (ln[3] - ln[2],)
                  for ln in lines]
         if self.ref:
             cands = [c for c in cands if abs(math.remainder(c[0] - self.ref[0], 2 * math.pi)) < math.radians(10)
                      and abs(c[1] - self.ref[1]) < 0.06]
-        if not cands:
-            return None
-        th, d = max(cands, key=lambda c: c[2])[:2]
-        r, q = np.nonzero(top)                                                      # 선 칸 (행 = y, 열 = x)
-        c, s = math.cos(pose[2]), math.sin(pose[2])
-        px, py = q * self.lp.res, r * self.lp.res - self.lp.side                    # 로봇 기준
-        pts = np.column_stack([pose[0] + c * px - s * py, pose[1] + s * px + c * py])
-        near = pts[np.abs(pts @ [-math.sin(th), math.cos(th)] - d) < self.mp.band]  # 그 선 띠 안 점
-        if len(near) < 20:
-            return th, d
-        m = near.mean(axis=0)
-        e = np.linalg.eigh(np.cov((near - m).T))[1][:, 1]                           # 주성분 방향
-        th2 = math.atan2(e[1], e[0])
-        return align((th2, -math.sin(th2) * m[0] + math.cos(th2) * m[1]), (th, d))
+        return max(cands, key=lambda c: c[2])[:2] if cands else None                # 방향·위치는 line_fit 이 맞춘 값
 
     def correct(self, obs, odom):
         """Update the odom -> map correction from a lane-line observation made at pose corr o odom."""
@@ -136,7 +122,7 @@ class LineMap:
         occ = occluder_mask(boxes or [], cam, lp)
         top, vis = line_top(rgb, occ, cam, lp, self.xp), top_view(255 - occ, cam, lp)  # 선, 보인 영역
         lines = fit_lines(top, lp)
-        obs = self.lane(top, lines, compose(self.corr, odom))
+        obs = self.lane(lines, compose(self.corr, odom))
         if obs is not None and self.ref is None:
             self.refs.append(obs)
             if len(self.refs) >= self.mp.ref_frames:
