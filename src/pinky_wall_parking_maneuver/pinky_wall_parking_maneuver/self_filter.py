@@ -1,4 +1,6 @@
-"""src/pinky_wall_parking_maneuver/pinky_wall_parking_maneuver/self_filter.py - 라이다에 잡힌 자기 몸과 장애물 구분 (안전 정지용)
+"""src/pinky_wall_parking_maneuver/pinky_wall_parking_maneuver/self_filter.py
+
+라이다에 잡힌 자기 몸과 장애물 구분 (안전 정지용)
 
 역할: 차체에 닿을 만큼 가까운 스캔 점을 고르고, 로봇 자기 부품 (예: 들린 앞판) 이 라이다를 가리면 알려 준다. ROS 미사용.
 배경: 안전 정지 = "스캔 점이 차체 사각형 (+ 여유) 안". 실물 1호기에서 앞판이 들려 라이다 높이에 걸리자 그 판이
@@ -21,86 +23,151 @@
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
-import math                                                                         # 방향
+import math  # 방향
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
-import numpy as np                                                                  # 점 배열
+import numpy as np  # 점 배열
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_maneuver.obstacles import body_half                         # 차체 반치수
+from pinky_wall_parking_maneuver.obstacles import body_half  # 차체 반치수
+
+SLIP = (0.005, math.radians(2.0))  # 미끄럼 한도 기본값 (m, rad)
 
 
 class SelfFilter:
-    """Pick scan points that may touch the body, leaving out returns from the robot's own parts."""
+    """Pick scan points that may touch the body, leaving out returns from the robot's
+    own parts.
+    """
 
-    def __init__(self, op, outer, near=None, inner=0.005, hold=1.0, pad=4, min_beams=4, resume=2.0,
-                 slip=(0.005, math.radians(2.0))):
-        self.half, self.outer, self.near = body_half(op), outer, near               # 차체 (반길이, 반폭, 중심 x), 바깥 여유, 보정표
-        self.inner, self.hold, self.pad = inner, hold, pad                          # 띠 안쪽 폭 (m), 가림 유지 (s), 앞뒤 빔 수
-        self.min_beams, self.resume, self.slip = min_beams, resume, slip            # 가림 판정 빔 수, 재개 대기 (s), 움직임 한도
-        self.last, self.dirs, self.paused = None, None, None                        # 빔별 자기 몸 시각, 빔 방향, [멈춘 자세, 시각]
+    def __init__(
+        self,
+        op,
+        outer,
+        near=None,
+        inner=0.005,
+        hold=1.0,
+        pad=4,
+        min_beams=4,
+        resume=2.0,
+        slip=SLIP,
+    ):
+        # 차체 (반길이, 반폭, 중심 x), 바깥 여유, 보정표
+        self.half = body_half(op)
+        self.outer = outer
+        self.near = near
+        # 띠 안쪽 폭 (m), 가림 유지 (s), 앞뒤 빔 수
+        self.inner = inner
+        self.hold = hold
+        self.pad = pad
+        # 가림 판정 빔 수, 재개 대기 (s), 움직임 한도
+        self.min_beams = min_beams
+        self.resume = resume
+        self.slip = slip
+        # 빔별 자기 몸 시각, 빔 방향, [멈춘 자세, 시각]
+        self.last = None
+        self.dirs = None
+        self.paused = None
 
     def depth(self, pts):
-        """Return how far (m) body-frame points (base_footprint) lie inside the body box (negative = outside)."""
+        """Return how far (m) body-frame points (base_footprint) lie inside the body box
+        (negative = outside).
+        """
         hl, hw, off = self.half
         return np.minimum(hl - np.abs(pts[:, 0] - off), hw - np.abs(pts[:, 1]))
 
     def update(self, scan, lidar, pose, now):
-        """Return the points (Nx2, frame of pose) that are not the robot itself, from one scan taken at pose.
+        """Return the points (Nx2, frame of pose) that are not the robot itself, from
+        one scan taken at pose.
 
-        scan = LaserScan (ranges, angle_min, angle_increment, range_min, range_max), lidar = mount pose (x, y, yaw)
+        scan = LaserScan (ranges, angle_min, angle_increment, range_min, range_max),
+        lidar = mount pose (x, y, yaw)
         in base_footprint, pose = robot (x, y, yaw), now = time (s).
         """
-        r   = np.asarray(scan.ranges, dtype=float)
-        got = np.isfinite(r) & (r > 0.0)                                            # 값이 있는 빔 (한도 밖 포함)
-        ok  = got & (r >= scan.range_min) & (r <= scan.range_max)                   # 쓸 수 있는 빔 (scan_points 와 같음)
+        r = np.asarray(scan.ranges, dtype=float)
+        got = np.isfinite(r) & (r > 0.0)  # 값이 있는 빔 (한도 밖 포함)
+        ok = (
+            got & (r >= scan.range_min) & (r <= scan.range_max)
+        )  # 쓸 수 있는 빔 (scan_points 와 같음)
         if self.near is not None:
             cut, table = self.near
             ok &= r >= cut
             r_tab, d_tab = np.array(table).T
             r = r - np.interp(r, r_tab, d_tab, left=d_tab[0], right=0.0)
-        a   = lidar[2] + scan.angle_min + scan.angle_increment * np.arange(len(r))
+        a = lidar[2] + scan.angle_min + scan.angle_increment * np.arange(len(r))
         pts = np.column_stack([lidar[0] + r * np.cos(a), lidar[1] + r * np.sin(a)])
-        pts[~got] = np.inf                                                          # 값 없는 빔 = 멀리
-        own = self.depth(pts) > self.inner                                          # 차체 속 = 자기 몸
+        pts[~got] = np.inf  # 값 없는 빔 = 멀리
+        own = self.depth(pts) > self.inner  # 차체 속 = 자기 몸
         if self.last is None or len(self.last) != len(r):
             self.last = np.full(len(r), -np.inf)
-        self.dirs = np.degrees(np.arctan2(np.sin(a), np.cos(a)))                    # 빔 방향 (정면 0, 왼쪽 +)
+        self.dirs = np.degrees(
+            np.arctan2(np.sin(a), np.cos(a))
+        )  # 빔 방향 (정면 0, 왼쪽 +)
         self.last[own] = now
-        own = now - self.last <= self.hold                                          # 최근에 자기 몸이 잡힌 빔
+        own = now - self.last <= self.hold  # 최근에 자기 몸이 잡힌 빔
         hid = own.copy()
-        for k in range(1, self.pad + 1):                                            # 앞뒤 빔까지 가림 (한 바퀴 이어짐)
+        for k in range(1, self.pad + 1):  # 앞뒤 빔까지 가림 (한 바퀴 이어짐)
             hid |= np.roll(own, k) | np.roll(own, -k)
         keep, (c, s) = pts[ok & ~hid], (math.cos(pose[2]), math.sin(pose[2]))
-        return np.column_stack([pose[0] + c * keep[:, 0] - s * keep[:, 1], pose[1] + s * keep[:, 0] + c * keep[:, 1]])
+        return np.column_stack(
+            [
+                pose[0] + c * keep[:, 0] - s * keep[:, 1],
+                pose[1] + s * keep[:, 0] + c * keep[:, 1],
+            ]
+        )
 
     def touching(self, pose, pts):
-        """Return True if a kept point lies in the rim of the body at pose (box + outer, depth <= inner)."""
+        """Return True if a kept point lies in the rim of the body at pose (box + outer,
+        depth <= inner).
+        """
         if pts is None or len(pts) == 0:
             return False
         d, (c, s) = np.asarray(pts) - pose[:2], (math.cos(pose[2]), math.sin(pose[2]))
-        depth = self.depth(np.column_stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]]))
+        depth = self.depth(
+            np.column_stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]])
+        )
         return bool(np.any((depth >= -self.outer) & (depth <= self.inner)))
 
     def blocked(self, now):
-        """Return the (lo, hi) directions in deg from the front (+ left) hidden by the robot's own parts, or None."""
-        own = now - self.last <= self.hold if self.last is not None else np.zeros(0, bool)
-        return (float(self.dirs[own].min()), float(self.dirs[own].max())) if own.sum() >= self.min_beams else None
+        """Return the (lo, hi) directions in deg from the front (+ left) hidden by the
+        robot's own parts, or None.
+        """
+        own = (
+            now - self.last <= self.hold if self.last is not None else np.zeros(0, bool)
+        )
+        return (
+            (float(self.dirs[own].min()), float(self.dirs[own].max()))
+            if own.sum() >= self.min_beams
+            else None
+        )
 
     def verdict(self, pose, pts, now):
-        """Return (kind, say): kind = "go" / "wait" / "stop", say = what to announce when the state changes or None."""
+        """Return (kind, say): kind = "go" / "wait" / "stop", say = what to announce
+        when the state changes or None.
+        """
         hid = self.blocked(now)
         if self.paused is None:
             if hid is not None:
-                self.paused = [pose, now]                                           # 멈춘 자세, 마지막으로 가려지거나 닿은 시각
-                return "wait", f"PAUSE lidar blocked by own part ({hid[0]:+.0f}..{hid[1]:+.0f} deg from the front)"
-            return ("stop", "STOP scan point inside the body") if self.touching(pose, pts) else ("go", None)
-        at, turn = self.paused[0], math.remainder(pose[2] - self.paused[0][2], 2 * math.pi)
-        if math.hypot(pose[0] - at[0], pose[1] - at[1]) > self.slip[0] or abs(turn) > self.slip[1]:
-            return "stop", "FAIL moved while paused"
+                self.paused = [pose, now]  # 멈춘 자세, 마지막으로 가려지거나 닿은 시각
+                return (
+                    'wait',
+                    'PAUSE lidar blocked by own part '
+                    f'({hid[0]:+.0f}..{hid[1]:+.0f} deg from the front)',
+                )
+            return (
+                ('stop', 'STOP scan point inside the body')
+                if self.touching(pose, pts)
+                else ('go', None)
+            )
+        at = self.paused[0]
+        turn = math.remainder(pose[2] - self.paused[0][2], 2 * math.pi)
+        if (
+            math.hypot(pose[0] - at[0], pose[1] - at[1]) > self.slip[0]
+            or abs(turn) > self.slip[1]
+        ):
+            return 'stop', 'FAIL moved while paused'
         if hid is not None or self.touching(pose, pts):
-            self.paused[1] = now                                                    # 아직 가려짐 / 손이 가까이 있음
+            self.paused[1] = now  # 아직 가려짐 / 손이 가까이 있음
         elif now - self.paused[1] >= self.resume:
             self.paused = None
-            return "go", "RESUME"
-        return "wait", None
+            return 'go', 'RESUME'
+        return 'wait', None

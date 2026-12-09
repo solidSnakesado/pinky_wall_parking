@@ -8,6 +8,10 @@
 # 시간 제한: 시뮬 시간 LIMIT_SIM 초 -> 벽시계 LIMIT_SIM / RTF 초 (1 배속에서 후진이 끊기던 문제, 12-04)
 # 환경 변수: RTF (배속, 기본 2), EXTRA (추가 launch 인자, 예 "use_gpu:=false"), REPEAT (묶음 기본값 대신),
 #            OUT (결과 폴더, 기본 runs/<묶음>)
+# 묶음 파일이 바꿀 수 있는 값 (없으면 평행 칸 탐색 기본): LAUNCH (launch 파일), START_SRV (시작 서비스),
+#   END_PAT (끝 판정 로그 글), SEED (1 = 회차 번호 k 를 seed:=k 로 넘김, 출발 흔들기), BAG_TOPICS (비우지 않으면 회마다
+#   그 토픽들을 $OUT/<이름>_<회>_bag 에 녹화 = 학습 데이터. 녹화 구간 = 시작 서비스 직전 (녹화가 토픽을 모두 구독한 뒤)
+#   ~ 끝 판정 줄. 끝나면 바로 TERM 으로 닫음: 배경 실행 (&) 은 INT 를 무시해서 INT 로는 안 꺼짐)
 # 실행: cd ~/pinky_wall_parking && bash tools/sim/run_cases.sh slots             (묶음 전체)
 #       bash tools/sim/run_cases.sh slots BC_A_f none_C_r                         (이름으로 고르기)
 #       RTF=1 OUT=runs/slots_1x bash tools/sim/run_cases.sh slots                 (1 배속)
@@ -26,7 +30,9 @@ export PYTHONPATH=$PYTHONPATH:$HOME/venv/pinky_ros/lib/python3.12/site-packages
 source install/setup.bash
 set -u                                                   # ROS setup 파일은 set -u 에서 실패 -> source 뒤에 켬
 
-source "$HERE/cases/$SET.sh"                             # COMMON, CASES, REPEAT_DEFAULT
+LAUNCH=slot_parallel_sim.launch.py START_SRV=/slot_search/start SEED=0 BAG_TOPICS=""
+END_PAT="EVAL (DONE|STOP|FAIL)|slot search FAIL"
+source "$HERE/cases/$SET.sh"                             # COMMON, CASES, REPEAT_DEFAULT (+ 위 값 바꾸기)
 RTF=${RTF:-2}
 EXTRA=${EXTRA:-}
 REPEAT=${REPEAT:-$REPEAT_DEFAULT}
@@ -34,7 +40,7 @@ OUT=${OUT:-runs/$SET}
 START_WAIT=5
 LIMIT_SIM=480                                            # 시뮬 시간 한도 (2 배속 = 벽시계 240 s, 이전과 같음)
 LIMIT=$(python3 -c "import math; print(math.ceil($LIMIT_SIM / $RTF))")
-SIM_PAT='ros2 launch|pinky_mujoco|slot_parallel|slot_search|static_transform_publisher'
+SIM_PAT='ros2 launch|pinky_mujoco|slot_parallel|slot_search|lot_drive|static_transform_publisher'
 
 clean_tf() {                                             # 평가용 이웃 tf 지우기 (강제 종료 뒤 남는 것)
   pkill -f "static_transform_publisher.*parked_" 2> /dev/null
@@ -69,21 +75,37 @@ if [[ " $* " != *" --table "* ]]; then
     for k in $(seq 1 "$REPEAT"); do
       log="$OUT/${tag}_${k}.log"
       echo "=== ${tag}_${k}: $args $(date +%H:%M:%S)"
+      seed=""
+      if [ "$SEED" = 1 ]; then seed="seed:=$k"; fi
       # shellcheck disable=SC2086                        # 인자 목록은 공백으로 나눠야 함
-      setsid ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py $COMMON $args \
+      setsid ros2 launch pinky_wall_parking_maneuver "$LAUNCH" $COMMON $args $seed \
           rtf:="$RTF" viewer:=false $EXTRA < /dev/null > "$log" 2>&1 &
       pid=$!
       for _ in $(seq 1 60); do
-        ros2 service list 2> /dev/null | grep -q "^/slot_search/start$" && break
+        ros2 service list 2> /dev/null | grep -q "^$START_SRV$" && break
         sleep 1
       done
       sleep "$START_WAIT"
-      timeout 10 ros2 service call /slot_search/start std_srvs/srv/Trigger < /dev/null > /dev/null 2>&1
-      for _ in $(seq 1 "$LIMIT"); do
-        grep -qE "EVAL (DONE|STOP|FAIL)|slot search FAIL" "$log" && break
+      bag=""
+      if [ -n "$BAG_TOPICS" ]; then
+        rm -rf "$OUT/${tag}_${k}_bag"
+        # shellcheck disable=SC2086                      # 토픽 목록은 공백으로 나눠야 함
+        setsid ros2 bag record --use-sim-time -o "$OUT/${tag}_${k}_bag" $BAG_TOPICS < /dev/null > "$log.bag" 2>&1 &
+        bag=$!
+        for _ in $(seq 1 20); do                         # 모든 토픽 구독 뒤 출발 (출발 순간부터 녹화)
+          grep -q "All requested topics are subscribed" "$log.bag" && break
+          sleep 1
+        done
+        grep -q "All requested topics are subscribed" "$log.bag" || echo "  !! 녹화가 20 s 안에 모든 토픽을 구독 못 함"
+      fi
+      timeout 10 ros2 service call "$START_SRV" std_srvs/srv/Trigger < /dev/null > /dev/null 2>&1
+      for s in $(seq 1 "$LIMIT"); do
+        grep -qE "$END_PAT" "$log" && break
+        if [ $((s % 30)) = 0 ]; then echo "  ... $s s: $(grep -oE "(lot drive|slot search|slot parallel) [A-Z_]+" "$log" | tail -1)"; fi
         sleep 1
       done
-      grep -qE "EVAL (DONE|STOP|FAIL)|slot search FAIL" "$log" || echo "  !! 시간 제한 ($LIMIT s) 으로 종료"
+      grep -qE "$END_PAT" "$log" || echo "  !! 시간 제한 ($LIMIT s) 으로 종료"
+      if [ -n "$bag" ]; then kill -TERM -- "-$bag" 2> /dev/null; wait "$bag" 2> /dev/null; fi
       stop_group "$pid"
       clean_tf
     done
