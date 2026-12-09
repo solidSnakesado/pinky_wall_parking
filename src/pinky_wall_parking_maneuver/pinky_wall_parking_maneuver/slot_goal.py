@@ -4,8 +4,9 @@
 
 역할: 탐색 노드 (slot_search_node) 가 찾은 칸을 주차 노드 (slot_parallel_node) 에 넘기는 토픽을 한곳에 모은다.
 - 토픽 (모두 odom, 같은 header 시각. goal 을 마지막에 보냄):
-    slot_parallel/goal_size (Vector3Stamped): 탐색이 잰 칸 길이 (x), 폭 (y), 이웃 칸이 없는 칸 끝 (z, 비트:
-        1 = 뒤 (칸 방향 -), 2 = 앞 (+). 0 = 앞뒤 모두 이웃 칸 있음 = 옛 녹화와 같은 뜻)
+    slot_parallel/goal_size (Vector3Stamped): 탐색이 잰 칸 길이 (x), 폭 (y),
+        이웃 칸이 없는 칸 끝 (z, 비트: 1 = 뒤 (칸 방향 -), 2 = 앞 (+).
+        0 = 앞뒤 모두 이웃 칸 있음 = 옛 녹화와 같은 뜻)
     slot_parallel/goal_cars (PoseArray): 탐색 중 라이다로 본 이웃 차 (원통) 중심. 없으면 빈 목록
     slot_parallel/goal_occ  (PoseArray): 탐색 중 라이다로 본 물체 격자 중심 (모양 무관, 칸 둘레만). 없으면 빈 목록
     slot_parallel/goal      (PoseStamped): 칸 중심과 길이 방향
