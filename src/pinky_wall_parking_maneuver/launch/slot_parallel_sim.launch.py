@@ -28,7 +28,8 @@
       line_margin (keep_lines 칸 선 여유 m, 비우면 SlotParams 기본 0),
       compressed (true = 영상을 JPEG 압축 영상 camera/image_raw/compressed 로 다시 발행 (image_transport republish,
         실물과 같은 토픽) 하고 탐색 노드가 그것을 받음, search 일 때만)
-      size_free (true = 탐색 노드가 표준 칸 크기 없이 카메라로 잰 변 + 본 나눔 선 기억으로 칸 찾기, 기본 false)
+      size_free (true = 탐색 노드가 표준 칸 크기 없이 카메라로 잰 변 + 본 나눔 선 기억으로 칸 찾기, 기본 false),
+      slot_yaw (평가 정답 칸의 진행 방향, 장면 좌표 deg, 비우면 0. 출발이 -x 쪽인 주차장 (lot_sim) 은 180)
 실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py entry_gear:=-1
       ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py scene:=scene_line_parallel_230.yaml \
           slot_length:=0.230 style:=video
@@ -69,7 +70,7 @@ NODE_ARGS = [("scene", "scene_line_parallel.yaml"), ("slot_length", "0.170"), ("
              ("start_y", ""), ("start_yaw", ""), ("keep_lines", "false"), ("tol_x", ""), ("eval", "false"),
              ("search", "false"), ("line_margin", ""), ("compressed", "false"),
              ("pick", "0"), ("max_dist", ""), ("cruise_v", ""), ("start_x", ""),
-             ("size_free", "false")]                                                # 노드 / 장면 인자
+             ("size_free", "false"), ("slot_yaw", "")]                              # 노드 / 장면 인자
 
 
 def setup(context):
@@ -97,8 +98,9 @@ def setup(context):
     if search:                                                                      # 칸 찾기 = 카메라 필요
         cfg = LaunchConfiguration("physics_config").perform(context)
         sim_args.update(camera="true", physics_config=cfg or "mujoco_real_camera.yaml")
+    slot_yaw  = float(arg["slot_yaw"] or 0.0)                                       # 칸 방향 (장면 좌표 deg)
     params    = {"use_sim_time": True, "slot_x": sx, "slot_y": sy,
-                 "slot_yaw_deg": -math.degrees(yaw), "slot_side": 1, "length": float(arg["slot_length"]),
+                 "slot_yaw_deg": slot_yaw - math.degrees(yaw), "slot_side": 1, "length": float(arg["slot_length"]),
                  "style": arg["style"], "entry_gear": int(arg["entry_gear"]),
                  "keep_lines": arg["keep_lines"].lower() == "true",
                  "laser_yaw_offset_deg": yaw_off, "near_correction": near,

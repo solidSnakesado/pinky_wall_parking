@@ -1,0 +1,8 @@
+# lot_v28_map.yaml - 주차장 v28 지도 (lot_map.load_lot). 줄마다 장면 선 이름만 적음: 좌표 숫자는 scene 파일 하나에만 있음
+# rows: 줄 이름 -> kind (parallel | perp), lane (차선 쪽 선), curb (반대쪽 선), dividers (나눔 선 이름 앞부분),
+#       slots (칸 이름, 입구에서 들어오는 진행 순서). 지금 (1 단계) 은 평행 줄만. 직각 줄 (N, M, P) 은 3 단계에서 추가
+# entry: 입구 화살표 선. 출발 자세 = 화살표 꼬리, 방향 = 화살표 방향 (입구 길 가운데, 장면 start 대신)
+scene: scene_lot_v28.yaml
+entry: arrow_entry
+rows:
+  PAR: {kind: parallel, lane: lane, curb: curb, dividers: par_div_, slots: [A, B, C]}
