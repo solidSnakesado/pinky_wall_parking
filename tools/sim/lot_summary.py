@@ -8,11 +8,15 @@
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
-import re                                                                           # 이름에서 회차 떼기
-import statistics                                                                   # 평균, 표준편차
+import re  # 이름에서 회차 떼기
+import statistics  # 평균, 표준편차
 
-COLS = (("end x mm", 0), ("end y mm", 1), ("end yaw deg", 2))                       # 최종 자세 (정답) 칸 안 값
-HEAD = ("case", "ok/n", "end x mm", "end y mm", "end yaw deg", "intr mm", "lot s")
+COLS = (
+    ('end x mm', 0),
+    ('end y mm', 1),
+    ('end yaw deg', 2),
+)  # 최종 자세 (정답) 칸 안 값
+HEAD = ('case', 'ok/n', 'end x mm', 'end y mm', 'end yaw deg', 'intr mm', 'lot s')
 
 
 def num(v):
@@ -24,31 +28,40 @@ def num(v):
 
 def ok(r, h):
     """Return True if the run row r (columns h) succeeded."""
-    name, lot = r[h.index("case")], r[h.index("lot")]
-    if re.sub(r"_\d+$", "", name).endswith("_full"):
-        return lot == "PAR_FULL"
-    return r[h.index("result")].startswith("DONE") and lot == "PARKED"
+    name, lot = r[h.index('case')], r[h.index('lot')]
+    if re.sub(r'_\d+$', '', name).endswith('_full'):
+        return lot == 'PAR_FULL'
+    return r[h.index('result')].startswith('DONE') and lot == 'PARKED'
 
 
 def stat(vals):
     vals = [v for v in vals if v is not None]
     if not vals:
-        return "-"
+        return '-'
     sd = statistics.stdev(vals) if len(vals) > 1 else 0.0
-    return f"{statistics.mean(vals):+.1f} ± {sd:.1f}"
+    return f'{statistics.mean(vals):+.1f} ± {sd:.1f}'
 
 
 def summary(h, rows):
     """Return the per-case summary table text for table rows (h = header)."""
     groups = {}
     for r in rows:
-        groups.setdefault(re.sub(r"_\d+$", "", r[h.index("case")]), []).append(r)
+        groups.setdefault(re.sub(r'_\d+$', '', r[h.index('case')]), []).append(r)
     out = [HEAD]
     for name, rs in groups.items():
         good = [r for r in rs if ok(r, h)]
-        end = [r[h.index("end x/y/yaw (truth)")].split("/") for r in good]
+        end = [r[h.index('end x/y/yaw (truth)')].split('/') for r in good]
         cols = [stat([num(e[i]) for e in end if len(e) == 3]) for _, i in COLS]
-        out.append((name, f"{len(good)}/{len(rs)}", *cols, stat([num(r[h.index("intr")]) for r in good]),
-                    stat([num(r[h.index("lot s")]) for r in good])))
+        out.append(
+            (
+                name,
+                f'{len(good)}/{len(rs)}',
+                *cols,
+                stat([num(r[h.index('intr')]) for r in good]),
+                stat([num(r[h.index('lot s')]) for r in good]),
+            )
+        )
     w = [max(len(str(r[i])) for r in out) for i in range(len(HEAD))]
-    return "\n".join("  ".join(str(v).ljust(w[i]) for i, v in enumerate(r)) for r in out)
+    return '\n'.join(
+        '  '.join(str(v).ljust(w[i]) for i, v in enumerate(r)) for r in out
+    )

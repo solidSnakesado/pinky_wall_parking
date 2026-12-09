@@ -14,8 +14,8 @@
 
 from pathlib import Path
 
-from ament_flake8.main import main_with_errors
 import pytest
+from ament_flake8.main import main_with_errors
 
 
 @pytest.mark.flake8
@@ -23,6 +23,5 @@ import pytest
 def test_flake8():
     config = Path(__file__).resolve().parents[1] / 'ament_flake8.ini'
     rc, errors = main_with_errors(argv=['--config', str(config)])
-    assert rc == 0, \
-        'Found %d code style errors / warnings:\n' % len(errors) + \
-        '\n'.join(errors)
+    count = f'Found {len(errors)} code style errors / warnings:\n'
+    assert rc == 0, count + '\n'.join(errors)

@@ -11,12 +11,13 @@
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
-import time                                                                         # 끊김 시간 (monotonic)
+import time  # 끊김 시간 (monotonic)
+
+import rclpy  # ROS 2 파이썬
 
 # --- ROS 2 -------------------------------------------------------------------------
-from geometry_msgs.msg import Twist                                                 # 속도 명령
-import rclpy                                                                        # ROS 2 파이썬
-from rclpy.node import Node                                                         # 노드 기본 클래스
+from geometry_msgs.msg import Twist  # 속도 명령
+from rclpy.node import Node  # 노드 기본 클래스
 
 
 def is_zero(msg):
@@ -24,21 +25,24 @@ def is_zero(msg):
 
 
 class CmdVelWatchdog(Node):
-
     def __init__(self):
-        super().__init__("cmd_vel_watchdog")
-        self.timeout = self.declare_parameter("timeout_sec", 0.5).value             # 명령 끊김 한도 (s)
-        self.repeat  = self.declare_parameter("stop_repeat", 5).value               # 0 속도 보내는 횟수
-        self.last    = 0.0                                                          # 마지막 0 아닌 명령 시각
-        self.active  = False                                                        # 0 아닌 명령을 따르는 중
-        self.pub     = self.create_publisher(Twist, "cmd_vel", 10)
-        self.create_subscription(Twist, "cmd_vel", self.on_cmd, 10)
-        self.create_timer(0.05, self.on_timer)                                      # 20 Hz 검사
-        self.get_logger().info(f"cmd_vel_watchdog ready: timeout {self.timeout} s")
+        super().__init__('cmd_vel_watchdog')
+        self.timeout = self.declare_parameter(
+            'timeout_sec', 0.5
+        ).value  # 명령 끊김 한도 (s)
+        self.repeat = self.declare_parameter(
+            'stop_repeat', 5
+        ).value  # 0 속도 보내는 횟수
+        self.last = 0.0  # 마지막 0 아닌 명령 시각
+        self.active = False  # 0 아닌 명령을 따르는 중
+        self.pub = self.create_publisher(Twist, 'cmd_vel', 10)
+        self.create_subscription(Twist, 'cmd_vel', self.on_cmd, 10)
+        self.create_timer(0.05, self.on_timer)  # 20 Hz 검사
+        self.get_logger().info(f'cmd_vel_watchdog ready: timeout {self.timeout} s')
 
     def on_cmd(self, msg):
         if is_zero(msg):
-            self.active = False                                                     # 0 명령 (자기 것 포함) = 이미 멈춤
+            self.active = False  # 0 명령 (자기 것 포함) = 이미 멈춤
             return
         self.last, self.active = time.monotonic(), True
 
@@ -48,7 +52,7 @@ class CmdVelWatchdog(Node):
         self.active = False
         for _ in range(self.repeat):
             self.pub.publish(Twist())
-        self.get_logger().warn(f"cmd_vel stale > {self.timeout} s: sent zero velocity")
+        self.get_logger().warn(f'cmd_vel stale > {self.timeout} s: sent zero velocity')
 
 
 def main(args=None):
@@ -64,5 +68,5 @@ def main(args=None):
             rclpy.shutdown()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

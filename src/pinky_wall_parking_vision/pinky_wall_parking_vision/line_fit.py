@@ -1,4 +1,6 @@
-"""src/pinky_wall_parking_vision/pinky_wall_parking_vision/line_fit.py - 바닥 격자의 선 칸 -> 직선 (방향·위치 = 그 선의 칸 전체)
+"""src/pinky_wall_parking_vision/pinky_wall_parking_vision/line_fit.py
+
+바닥 격자의 선 칸 -> 직선 (방향·위치 = 그 선의 칸 전체)
 
 역할: 위에서 본 선 마스크 (line_slot.top_view 격자) 에서 직선을 찾아 (방향, 거리, 보인 구간) 으로 낸다. ROS 미사용.
 방법: 1. HoughLinesP 선분은 "어느 칸들이 같은 선인가" 를 고르는 데만 쓴다 (방향·위치는 선분에서 가져오지 않음).
@@ -19,18 +21,22 @@
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
-import math                                                                         # 각도
+import math  # 각도
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
-import cv2                                                                          # 선분 검출, 띠 그리기
-import numpy as np                                                                  # 배열
+import cv2  # 선분 검출, 띠 그리기
+import numpy as np  # 배열
 
 
 def near_cells(top, segs, lp):
-    """Return ground points (N x 2, m) of the line cells within merge_d of the segments [(x0, y0, x1, y1), ...] (m)."""
-    g = np.rint((np.asarray(segs, dtype=float).reshape(-1, 2) + [0.0, lp.side]) / lp.res).astype(int)
-    r = int(round(lp.merge_d / lp.res))                                             # 띠 반폭 (칸)
-    c0, r0 = np.maximum(g.min(axis=0) - r, 0)                                       # 선분을 둘러싼 조각만 봄
+    """Return ground points (N x 2, m) of the line cells within merge_d of the segments
+    [(x0, y0, x1, y1), ...] (m).
+    """
+    g = np.rint(
+        (np.asarray(segs, dtype=float).reshape(-1, 2) + [0.0, lp.side]) / lp.res
+    ).astype(int)
+    r = int(round(lp.merge_d / lp.res))  # 띠 반폭 (칸)
+    c0, r0 = np.maximum(g.min(axis=0) - r, 0)  # 선분을 둘러싼 조각만 봄
     c1, r1 = g.max(axis=0) + r + 1
     sub, band = top[r0:r1, c0:c1], np.zeros(top[r0:r1, c0:c1].shape, np.uint8)
     for (ax, ay), (bx, by) in (g - [c0, r0]).reshape(-1, 2, 2).tolist():
@@ -40,49 +46,78 @@ def near_cells(top, segs, lp):
 
 
 def axis(pts):
-    """Return (theta in [0, pi), d) of the least-squares line through the points (principal axis, n.p = d)."""
+    """Return (theta in [0, pi), d) of the least-squares line through the points
+    (principal axis, n.p = d).
+    """
     m = pts.mean(axis=0)
-    e = np.linalg.eigh(np.cov((pts - m).T))[1][:, 1]                                # 주성분 방향
+    e = np.linalg.eigh(np.cov((pts - m).T))[1][:, 1]  # 주성분 방향
     th = math.atan2(e[1], e[0]) % math.pi
     return th, float(-math.sin(th) * m[0] + math.cos(th) * m[1])
 
 
 def in_width(pts, th):
-    """Return (points inside the measured line width, half width m): median offset +- 2 x median deviation."""
-    off = pts @ [-math.sin(th), math.cos(th)]                                       # 수직 거리
-    dev = np.abs(off - np.median(off))                                              # 선 가운데에서 떨어진 정도
-    half = 2.0 * float(np.median(dev))                                              # 고른 띠: 편차 중앙값 = 폭 / 4
+    """Return (points inside the measured line width, half width m): median offset +- 2
+    x median deviation.
+    """
+    off = pts @ [-math.sin(th), math.cos(th)]  # 수직 거리
+    dev = np.abs(off - np.median(off))  # 선 가운데에서 떨어진 정도
+    half = 2.0 * float(np.median(dev))  # 고른 띠: 편차 중앙값 = 폭 / 4
     return pts[dev <= half], half
 
 
 def fit(top, segs, lp):
-    """Return (theta, d, s0, s1, half width) fitted to the line cells around the member segments."""
-    ends, half = np.asarray(segs, dtype=float).reshape(-1, 2), 0.0                  # 선분 끝점들
+    """Return (theta, d, s0, s1, half width) fitted to the line cells around the member
+    segments.
+    """
+    ends, half = np.asarray(segs, dtype=float).reshape(-1, 2), 0.0  # 선분 끝점들
     pts = near_cells(top, segs, lp)
-    th, d = axis(pts if len(pts) > 2 else ends)                                     # 선분 둘레의 칸 전체
-    e, n = np.array([math.cos(th), math.sin(th)]), np.array([-math.sin(th), math.cos(th)])
+    th, d = axis(pts if len(pts) > 2 else ends)  # 선분 둘레의 칸 전체
+    e = np.array([math.cos(th), math.sin(th)])
+    n = np.array([-math.sin(th), math.cos(th)])
     s = ends @ e
-    pts = near_cells(top, [(*(e * s.min() + n * d), *(e * s.max() + n * d))], lp)   # 맞춘 선 둘레로 다시
+    pts = near_cells(
+        top, [(*(e * s.min() + n * d), *(e * s.max() + n * d))], lp
+    )  # 맞춘 선 둘레로 다시
     if len(pts) > 2:
-        pts, half = in_width(pts, th)                                               # 선 폭 안의 칸만
+        pts, half = in_width(pts, th)  # 선 폭 안의 칸만
         th, d = axis(pts)
     s = ends @ [math.cos(th), math.sin(th)]
     return th, d, float(s.min()), float(s.max()), half
 
 
 def fit_lines(top, lp):
-    """Return ground lines [(theta, d, s0, s1)] (direction theta in [0, pi), n.p = d, extent s0..s1)."""
-    segs = cv2.HoughLinesP(top, 1, math.radians(0.5), 30, minLineLength=int(lp.min_len / lp.res), maxLineGap=6)
+    """Return ground lines [(theta, d, s0, s1)] (direction theta in [0, pi), n.p = d,
+    extent s0..s1).
+    """
+    segs = cv2.HoughLinesP(
+        top,
+        1,
+        math.radians(0.5),
+        30,
+        minLineLength=int(lp.min_len / lp.res),
+        maxLineGap=6,
+    )
     if segs is None:
         return []
-    segs = (segs.reshape(-1, 4) * lp.res - [0.0, lp.side, 0.0, lp.side]).tolist()   # 끝점 (base, m)
-    lines = []                                                                      # [첫 선분으로 맞춘 선, 선분들]
-    for sg in sorted(segs, key=lambda g: -math.hypot(g[2] - g[0], g[3] - g[1])):    # 긴 선분부터
+    segs = (
+        segs.reshape(-1, 4) * lp.res - [0.0, lp.side, 0.0, lp.side]
+    ).tolist()  # 끝점 (base, m)
+    lines = []  # [첫 선분으로 맞춘 선, 선분들]
+    for sg in sorted(
+        segs, key=lambda g: -math.hypot(g[2] - g[0], g[3] - g[1])
+    ):  # 긴 선분부터
         for (lt, ld, _, _, half), members in lines:
-            off = [-math.sin(lt) * x + math.cos(lt) * y - ld for x, y in (sg[:2], sg[2:])]   # 두 끝 -> 선 수직 거리
-            if max(map(abs, off)) < half + lp.merge_d:                              # 두 끝이 그 선의 띠 안 = 그 선의 조각
+            off = [
+                -math.sin(lt) * x + math.cos(lt) * y - ld for x, y in (sg[:2], sg[2:])
+            ]  # 두 끝 -> 선 수직 거리
+            if (
+                max(map(abs, off)) < half + lp.merge_d
+            ):  # 두 끝이 그 선의 띠 안 = 그 선의 조각
                 members.append(sg)
                 break
         else:
             lines.append((fit(top, [sg], lp), [sg]))
-    return [(first if len(members) == 1 else fit(top, members, lp))[:4] for first, members in lines]
+    return [
+        (first if len(members) == 1 else fit(top, members, lp))[:4]
+        for first, members in lines
+    ]

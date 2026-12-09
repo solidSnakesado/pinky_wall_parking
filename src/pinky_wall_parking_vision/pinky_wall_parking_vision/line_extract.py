@@ -1,4 +1,6 @@
-"""src/pinky_wall_parking_vision/pinky_wall_parking_vision/line_extract.py - 바닥 칸 선 픽셀 뽑기 (대비 / 색) + 한 장 검출
+"""src/pinky_wall_parking_vision/pinky_wall_parking_vision/line_extract.py
+
+바닥 칸 선 픽셀 뽑기 (대비 / 색) + 한 장 검출
 
 역할: 앞 카메라 영상에서 바닥 칸 선을 위에서 본 격자 (line_slot.top_view) 의 선 칸 마스크로 뽑는다. ROS 미사용.
 방법: (차선 검출의 표준 구성: 바닥 역투영 (IPM) -> 가는 띠 형태 필터 -> 문턱)
@@ -21,166 +23,175 @@
            긴 띠가 없으면 (또는 같으면) 가장 뚜렷한 띠 대비가 큰 쪽. dark / bright / both 고정 가능.
            바닥 밝기 절대값 (이전 128 기준) 으로 정하면 실물에서 뒤집힘: 검은 판이 조명 반사·자동 노출로
            회색조 166 으로 찍혀 흰 선을 버림 (2026-12-01 1호기)
-           이웃 차 칸을 채우는 바닥 밝기 = 로봇 바로 앞 주행 경로 (앞 ref_x, 좌우 ref_y) 의 중간 밝기 (비어 있으면 보인 칸 전체)
+           이웃 차 칸을 채우는 바닥 밝기 = 로봇 바로 앞 주행 경로 (앞 ref_x, 좌우 ref_y) 의 중간 밝기 (비어 있으면 보인 칸
+           전체)
       mode color: 채도 높은 파란 픽셀 (line_slot.line_mask, 이전 방식, 비교용)
       이웃 차 (boxes, 라이다 OBB) 가 덮는 픽셀은 두 방식 모두 뺀다 (line_slot.occluder_mask)
-      4. 영상 좌우 끝 띠 (edge_px) 안에만 있고 화면 테두리 방향 (바닥에서 약 +-28 deg) 과 edge_deg 안으로 나란한 조각은 버림
-         (drop_border_streaks): 실물 1호기 (2026-12-07 AC_B_f 1, 2 회차) 에서 화면 끝의 조명 반사 + 주변 어두움 (비네팅) 이
-         밝기 3~6 단계의 약한 밝은 둔덕을 만들어, 극성이 bright 로 바뀐 장에서 비스듬한 가짜 선이 되어 탐색이 칸 쪽으로 꺾임.
-         끝 띠를 통째로 버리면 화면 끝으로 들어오는 진짜 칸 선 (차선 쪽, 연석) 까지 잘려 테두리와 나란한 조각만 버림
+      4. 영상 좌우 끝 띠 (edge_px) 안에만 있고 화면 테두리 방향 (바닥에서 약 +-28 deg) 과 edge_deg 안으로 나란한 조각은
+         버림 (drop_border_streaks): 실물 1호기 (2026-12-07 AC_B_f 1, 2 회차) 에서 화면 끝의 조명 반사 +
+         주변 어두움 (비네팅) 이 밝기 3~6 단계의 약한 밝은 둔덕을 만들어, 극성이 bright 로 바뀐 장에서 비스듬한 가짜 선이 되어 탐색이
+         칸 쪽으로 꺾임. 끝 띠를 통째로 버리면 화면 끝으로 들어오는 진짜 칸 선 (차선 쪽, 연석) 까지 잘려 테두리와 나란한 조각만 버림
       영상은 맨 앞에서 cam.rectify 로 렌즈 왜곡을 편다 (실물 보정 파일, 시뮬 카메라는 그대로)
 실행: 라이브러리 (line_map.LineMap.add, test_line_extract / test_line_slot 에서 호출)
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
-from dataclasses import dataclass                                                   # 파라미터 묶음
-import math                                                                         # 각도
+from dataclasses import dataclass  # 파라미터 묶음
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
-import cv2                                                                          # 색 변환, 형태 필터
-import numpy as np                                                                  # 배열
+import cv2  # 색 변환, 형태 필터
+import numpy as np  # 배열
+
+from pinky_wall_parking_vision.border_streaks import drop_border_streaks
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_vision.camera_model import Camera                           # 카메라 모델
-from pinky_wall_parking_vision.line_fit import fit_lines                            # 직선 맞춤
-from pinky_wall_parking_vision.line_slot import find_slots                          # 칸 조건
-from pinky_wall_parking_vision.line_slot import line_mask                           # 파란 픽셀 (color)
-from pinky_wall_parking_vision.line_slot import LineParams                          # 검출 파라미터
-from pinky_wall_parking_vision.line_slot import occluder_mask                       # 이웃 차 영역
-from pinky_wall_parking_vision.line_slot import top_view                            # 바닥 역투영
+from pinky_wall_parking_vision.camera_model import Camera  # 카메라 모델
+from pinky_wall_parking_vision.line_fit import fit_lines  # 직선 맞춤
+from pinky_wall_parking_vision.line_slot import (
+    LineParams,  # 검출 파라미터
+    find_slots,  # 칸 조건
+    line_mask,  # 파란 픽셀 (color)
+    occluder_mask,  # 이웃 차 영역
+    top_view,  # 바닥 역투영
+)
 
 
 @dataclass
 class ExtractParams:
-    mode: str = "contrast"                                                          # contrast / color
-    polarity: str = "auto"                                                          # auto / dark / bright / both
-    line_max: float = 0.030                                                         # 선 최대 폭 = 필터 폭 (m)
-    noise_k: float = 8.0                                                            # 선 대비 최소 = 바닥 잡음의 이 배수
-    ref_x: tuple = (0.10, 0.25)                                                     # 바닥 밝기 영역: 앞 (m)
-    ref_y: float = 0.05                                                             # 바닥 밝기 영역: 좌우 (m)
-    half: float = 0.35                                                              # 문턱 = 가장 뚜렷한 선 대비의 이 비율
-    step: int = 5                                                                   # 넓은 덩어리 경계 판정 창 (칸, 0 = 끔)
-    peak_pct: float = 90.0                                                          # 가장 뚜렷한 선 대비 (잡음 넘는 칸 백분위)
-    edge: float = 0.5                                                               # 경계 판정: 바닥 계단 / 띠 대비
-    score_len: float = 0.10                                                         # 극성 판단: 긴 띠 최소 길이 (m)
-    edge_px: int = 64                                                               # 영상 좌우 끝 띠 폭 (px, 0 = 끔)
-    edge_in: float = 0.9                                                            # 조각이 끝 띠 안에 든 비율 이상이면
-    edge_deg: float = 10.0                                                          # 화면 테두리 방향과 이 각도 안이면 버림
-    edge_len: float = 0.05                                                          # 그 방향 길이 이상, 폭의 3 배 이상 (m)
+    mode: str = 'contrast'  # contrast / color
+    polarity: str = 'auto'  # auto / dark / bright / both
+    line_max: float = 0.030  # 선 최대 폭 = 필터 폭 (m)
+    noise_k: float = 8.0  # 선 대비 최소 = 바닥 잡음의 이 배수
+    ref_x: tuple = (0.10, 0.25)  # 바닥 밝기 영역: 앞 (m)
+    ref_y: float = 0.05  # 바닥 밝기 영역: 좌우 (m)
+    half: float = 0.35  # 문턱 = 가장 뚜렷한 선 대비의 이 비율
+    step: int = 5  # 넓은 덩어리 경계 판정 창 (칸, 0 = 끔)
+    peak_pct: float = 90.0  # 가장 뚜렷한 선 대비 (잡음 넘는 칸 백분위)
+    edge: float = 0.5  # 경계 판정: 바닥 계단 / 띠 대비
+    score_len: float = 0.10  # 극성 판단: 긴 띠 최소 길이 (m)
+    edge_px: int = 64  # 영상 좌우 끝 띠 폭 (px, 0 = 끔)
+    edge_in: float = 0.9  # 조각이 끝 띠 안에 든 비율 이상이면
+    edge_deg: float = 10.0  # 화면 테두리 방향과 이 각도 안이면 버림
+    edge_len: float = 0.05  # 그 방향 길이 이상, 폭의 3 배 이상 (m)
 
 
 def stripes(gray, hidden, op, kernel, xp):
-    """Return (thin-stripe response, noise floor) of gray (op MORPH_OPEN = bright, MORPH_CLOSE = dark stripes)."""
-    base = cv2.morphologyEx(gray, op, kernel)                                       # 가는 띠를 지운 바닥
-    hat = cv2.absdiff(gray, base)                                                   # top-hat / black-hat
-    floor = noise_floor(hat, hidden, xp)                                            # 경계를 버리기 전 응답으로 잼
-    if xp.step > 0:                                                                 # 넓은 덩어리의 경계는 선이 아님
+    """Return (thin-stripe response, noise floor) of gray (op MORPH_OPEN = bright,
+    MORPH_CLOSE = dark stripes).
+    """
+    base = cv2.morphologyEx(gray, op, kernel)  # 가는 띠를 지운 바닥
+    hat = cv2.absdiff(gray, base)  # top-hat / black-hat
+    floor = noise_floor(hat, hidden, xp)  # 경계를 버리기 전 응답으로 잼
+    if xp.step > 0:  # 넓은 덩어리의 경계는 선이 아님
         box = np.ones((xp.step, xp.step), np.uint8)
-        edge = cv2.morphologyEx(base, cv2.MORPH_GRADIENT, box)                      # 바닥 계단 크기
-        hat[edge >= np.maximum(hat * xp.edge, 1)] = 0                               # 띠 대비의 edge 배 이상이면 경계
+        edge = cv2.morphologyEx(base, cv2.MORPH_GRADIENT, box)  # 바닥 계단 크기
+        hat[edge >= np.maximum(hat * xp.edge, 1)] = 0  # 띠 대비의 edge 배 이상이면 경계
     hat[hidden] = 0
     return hat, floor
 
 
 def noise_floor(resp, hidden, xp):
-    """Return the smallest response that counts as a line: median + noise_k x robust spread of the floor."""
+    """Return the smallest response that counts as a line: median + noise_k x robust
+    spread of the floor.
+    """
     v = resp[~hidden].astype(np.float32)
     if not v.size:
         return 255.0
     med = float(np.median(v))
-    return med + xp.noise_k * max(1.4826 * float(np.median(np.abs(v - med))), 1.0)  # 퍼짐 최소 = 밝기 1 단계
+    return med + xp.noise_k * max(
+        1.4826 * float(np.median(np.abs(v - med))), 1.0
+    )  # 퍼짐 최소 = 밝기 1 단계
 
 
 def peak(resp, floor, hidden, xp):
-    """Return the contrast of the clearest stripe (peak_pct percentile of the cells above the noise floor)."""
+    """Return the contrast of the clearest stripe (peak_pct percentile of the cells
+    above the noise floor).
+    """
     v = resp[~hidden & (resp >= floor)]
     return float(np.percentile(v, xp.peak_pct)) if v.size else 0.0
 
 
 def cut(resp, floor, hidden, xp):
-    """Return the uint8 mask (255 = line cell) of response resp at max(noise floor, half x peak)."""
-    return np.where(resp >= max(floor, xp.half * peak(resp, floor, hidden, xp)), 255, 0).astype(np.uint8)
+    """Return the uint8 mask (255 = line cell) of response resp at max(noise floor, half
+    x peak).
+    """
+    return np.where(
+        resp >= max(floor, xp.half * peak(resp, floor, hidden, xp)), 255, 0
+    ).astype(np.uint8)
 
 
 def long_stripes(mask, min_cells):
-    """Return the summed extent (cells) of connected blobs at least min_cells long: how line-like the mask is."""
-    stats = cv2.connectedComponentsWithStats(mask, connectivity=8)[2][1:]           # 배경 뺌
-    ext = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) if len(stats) else np.zeros(0)
+    """Return the summed extent (cells) of connected blobs at least min_cells long: how
+    line-like the mask is.
+    """
+    stats = cv2.connectedComponentsWithStats(mask, connectivity=8)[2][1:]  # 배경 뺌
+    ext = (
+        np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+        if len(stats)
+        else np.zeros(0)
+    )
     return int(ext[ext >= min_cells].sum())
 
 
-def border_dirs(cam, lp):
-    """Return the ground directions (rad, base) of the left and right image borders (bottom -> 40 % height)."""
-    out = []
-    for u in (0.0, cam.size[0] - 1.0):
-        g, _ = cam.ground(np.array([u, u]), np.array([cam.size[1] - 1.0, 0.4 * cam.size[1]]))
-        out.append(math.atan2(g[1, 1] - g[0, 1], g[1, 0] - g[0, 0]))
-    return out
-
-
-def drop_border_streaks(top, cam, lp, xp):
-    """Return top without pieces that lie in the left / right image border strips and run along the border."""
-    if xp.edge_px <= 0:
-        return top
-    strip = np.zeros((cam.size[1], cam.size[0]), np.uint8)
-    strip[:, :xp.edge_px], strip[:, -xp.edge_px:] = 255, 255                        # 좌우 끝 띠 (영상)
-    inside = top_view(strip, cam, lp) > 0                                           # 끝 띠 (바닥 격자)
-    n, lab = cv2.connectedComponents((top > 0).astype(np.uint8), connectivity=8)
-    total, part = np.bincount(lab.ravel(), minlength=n), np.bincount(lab[inside], minlength=n)
-    dirs, out = border_dirs(cam, lp), top.copy()
-    for i in range(1, n):
-        if total[i] < 3 or part[i] < xp.edge_in * total[i]:                         # 띠 밖으로 뻗은 조각 = 진짜 선
-            continue
-        r, q = np.nonzero(lab == i)
-        pts = np.column_stack([q, r]).astype(float)
-        e = np.linalg.eigh(np.cov((pts - pts.mean(axis=0)).T))[1][:, 1]            # 조각 주성분 방향 (격자 = 바닥)
-        ang, a, w = math.atan2(e[1], e[0]), pts @ e, pts @ [-e[1], e[0]]
-        long_ = np.ptp(a) * lp.res >= xp.edge_len and np.ptp(a) >= 3 * np.ptp(w)    # 짧고 뭉툭한 조각 = 선 끝 (방향 불확실)
-        if long_ and min(abs(math.remainder(ang - b, math.pi)) for b in dirs) < math.radians(xp.edge_deg):
-            out[lab == i] = 0                                                       # 테두리를 따라 생긴 가짜 선
-    return out
-
-
 def line_top(rgb, occ, cam, lp, xp):
-    """Return the uint8 top-view mask (255 = line cell) of one RGB image; occ = pixels covered by neighbor cars."""
-    rgb = cam.rectify(rgb)                                                          # 렌즈 왜곡 펴기 (없으면 그대로)
-    if xp.mode == "color":
+    """Return the uint8 top-view mask (255 = line cell) of one RGB image; occ = pixels
+    covered by neighbor cars.
+    """
+    rgb = cam.rectify(rgb)  # 렌즈 왜곡 펴기 (없으면 그대로)
+    if xp.mode == 'color':
         mask = line_mask(rgb, lp)
         mask[occ > 0] = 0
         return top_view(mask, cam, lp)
     gray = top_view(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), cam, lp)
-    seen = top_view(np.full(occ.shape, 255, np.uint8), cam, lp) > 0                 # 화면 안 바닥 칸
-    cars = top_view(occ, cam, lp) > 0                                               # 이웃 차 칸
+    seen = top_view(np.full(occ.shape, 255, np.uint8), cam, lp) > 0  # 화면 안 바닥 칸
+    cars = top_view(occ, cam, lp) > 0  # 이웃 차 칸
     hidden = cars | ~seen
     r0, r1 = int((lp.side - xp.ref_y) / lp.res), int((lp.side + xp.ref_y) / lp.res) + 1
     c0, c1 = int(xp.ref_x[0] / lp.res), int(xp.ref_x[1] / lp.res) + 1
-    ref = gray[r0:r1, c0:c1][~hidden[r0:r1, c0:c1]]                                 # 로봇 바로 앞 주행 경로
-    floor = np.median(ref) if ref.size else (np.median(gray[~hidden]) if (~hidden).any() else 0)  # 바닥 밝기
-    gray[cars] = floor                                                              # 이웃 차 = 바닥 (차에 닿은 선을 늘리지 않음)
-    if (~seen).any() and seen.any():                                                # 화면 밖 = 가장 가까운 화면 안 칸 값
-        lab = cv2.distanceTransformWithLabels((~seen).astype(np.uint8), cv2.DIST_L2, 3,
-                                              labelType=cv2.DIST_LABEL_PIXEL)[1]
+    ref = gray[r0:r1, c0:c1][~hidden[r0:r1, c0:c1]]  # 로봇 바로 앞 주행 경로
+    floor = (
+        np.median(ref)
+        if ref.size
+        else (np.median(gray[~hidden]) if (~hidden).any() else 0)
+    )  # 바닥 밝기
+    gray[cars] = floor  # 이웃 차 = 바닥 (차에 닿은 선을 늘리지 않음)
+    if (~seen).any() and seen.any():  # 화면 밖 = 가장 가까운 화면 안 칸 값
+        lab = cv2.distanceTransformWithLabels(
+            (~seen).astype(np.uint8), cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
+        )[1]
         src = np.zeros(lab.max() + 1, gray.dtype)
         src[lab[seen]] = gray[seen]
         gray = src[lab]
-    k = int(xp.line_max / lp.res) | 1                                               # 필터 폭 (칸, 홀수)
+    k = int(xp.line_max / lp.res) | 1  # 필터 폭 (칸, 홀수)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
-    hats = {"dark": stripes(gray, hidden, cv2.MORPH_CLOSE, kernel, xp),
-            "bright": stripes(gray, hidden, cv2.MORPH_OPEN, kernel, xp)}            # 극성 -> (응답, 잡음 기준)
-    if xp.polarity == "both":
-        (dark, fd), (bright, fb) = hats["dark"], hats["bright"]
-        return drop_border_streaks(cut(np.maximum(dark, bright), max(fd, fb), hidden, xp), cam, lp, xp)
-    if xp.polarity != "auto":
+    hats = {
+        'dark': stripes(gray, hidden, cv2.MORPH_CLOSE, kernel, xp),
+        'bright': stripes(gray, hidden, cv2.MORPH_OPEN, kernel, xp),
+    }  # 극성 -> (응답, 잡음 기준)
+    if xp.polarity == 'both':
+        (dark, fd), (bright, fb) = hats['dark'], hats['bright']
+        return drop_border_streaks(
+            cut(np.maximum(dark, bright), max(fd, fb), hidden, xp), cam, lp, xp
+        )
+    if xp.polarity != 'auto':
         return drop_border_streaks(cut(*hats[xp.polarity], hidden, xp), cam, lp, xp)
     tops = {pol: cut(hat, floor, hidden, xp) for pol, (hat, floor) in hats.items()}
-    score = {pol: long_stripes(top, int(xp.score_len / lp.res)) for pol, top in tops.items()}
-    if score["dark"] == score["bright"]:                                            # 긴 띠 없음 (또는 같음): 대비 큰 쪽
-        score = {pol: peak(hat, floor, hidden, xp) for pol, (hat, floor) in hats.items()}
-    return drop_border_streaks(tops[max(score, key=score.get)], cam, lp, xp)       # 긴 띠가 많은 쪽 = 선
+    score = {
+        pol: long_stripes(top, int(xp.score_len / lp.res)) for pol, top in tops.items()
+    }
+    if score['dark'] == score['bright']:  # 긴 띠 없음 (또는 같음): 대비 큰 쪽
+        score = {
+            pol: peak(hat, floor, hidden, xp) for pol, (hat, floor) in hats.items()
+        }
+    return drop_border_streaks(
+        tops[max(score, key=score.get)], cam, lp, xp
+    )  # 긴 띠가 많은 쪽 = 선
 
 
 def detect(rgb, cam=None, lp=None, boxes=None, xp=None):
-    """Return (SlotRect list, merged lines, top-view mask) for one RGB image (boxes = neighbor cars, base)."""
+    """Return (SlotRect list, merged lines, top-view mask) for one RGB image (boxes =
+    neighbor cars, base).
+    """
     cam, lp, xp = cam or Camera(), lp or LineParams(), xp or ExtractParams()
     occ = occluder_mask(boxes or [], cam, lp)
     top = line_top(rgb, occ, cam, lp, xp)
