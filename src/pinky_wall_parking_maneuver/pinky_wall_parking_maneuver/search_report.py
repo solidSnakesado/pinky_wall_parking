@@ -64,15 +64,17 @@ class SearchReport:
         cx, cy, yaw = compose(self.start, (rx, ry, ryaw))  # 출발 기준 -> odom
         cars = [compose(self.start, (*c, 0.0))[:2] for c in cars]
         occ = [compose(self.start, (*q, 0.0))[:2] for q in occ]
+        ends = self.core.ends((rx, ry, ryaw), size[0])  # 이웃 칸 없는 끝 (칸 좌표)
         self.sender.send(
-            (cx, cy, yaw), size, cars, self.get_clock().now().to_msg(), occ
+            (cx, cy, yaw), size, cars, self.get_clock().now().to_msg(), occ, ends
         )
         h = self.core.hits
         self.get_logger().info(
             f'goal slot ({cx:.3f}, {cy:.3f}, {math.degrees(yaw):.1f} deg, side '
             f'{h[-1].side}), '
             f'from start ({rx:.3f}, {ry:.3f}), length {size[0]:.3f}, '
-            f'width {size[1]:.3f}, cars {len(cars)}, occ {len(occ)}, {h[-1].src}'
+            f'width {size[1]:.3f}, cars {len(cars)}, occ {len(occ)}, '
+            f'open ends {list(ends)}, {h[-1].src}'
         )
         self.set_phase(
             'DONE',
@@ -81,5 +83,6 @@ class SearchReport:
                 'odom': [round(cx, 4), round(cy, 4), round(yaw, 4)],
                 'length': round(size[0], 4),
                 'width': round(size[1], 4),
+                'open_ends': list(ends),
             },
         )

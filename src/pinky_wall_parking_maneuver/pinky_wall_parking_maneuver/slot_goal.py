@@ -4,7 +4,8 @@
 
 역할: 탐색 노드 (slot_search_node) 가 찾은 칸을 주차 노드 (slot_parallel_node) 에 넘기는 토픽을 한곳에 모은다.
 - 토픽 (모두 odom, 같은 header 시각. goal 을 마지막에 보냄):
-    slot_parallel/goal_size (Vector3Stamped): 탐색이 잰 칸 길이 (x), 폭 (y)
+    slot_parallel/goal_size (Vector3Stamped): 탐색이 잰 칸 길이 (x), 폭 (y), 이웃 칸이 없는 칸 끝 (z, 비트:
+        1 = 뒤 (칸 방향 -), 2 = 앞 (+). 0 = 앞뒤 모두 이웃 칸 있음 = 옛 녹화와 같은 뜻)
     slot_parallel/goal_cars (PoseArray): 탐색 중 라이다로 본 이웃 차 (원통) 중심. 없으면 빈 목록
     slot_parallel/goal_occ  (PoseArray): 탐색 중 라이다로 본 물체 격자 중심 (모양 무관, 칸 둘레만). 없으면 빈 목록
     slot_parallel/goal      (PoseStamped): 칸 중심과 길이 방향
@@ -46,9 +47,12 @@ def points_msg(header, pts):
     return arr
 
 
-def pack(pose, size, cars, now, occ=()):
+BITS = {-1: 1, 1: 2}  # 이웃 칸 없는 끝 -> goal_size z 비트
+
+
+def pack(pose, size, cars, now, occ=(), ends=()):
     """Return (size, cars, occ, goal) messages: slot pose (x, y, yaw), size (length,
-    width), cars, cells; time now.
+    width), cars, cells, ends with no neighbor slot (-1 / +1); time now.
     """
     goal = PoseStamped()
     goal.header.frame_id, goal.header.stamp = 'odom', now
@@ -59,6 +63,7 @@ def pack(pose, size, cars, now, occ=()):
     )
     dims = Vector3Stamped(header=goal.header)  # goal 과 같은 시각
     dims.vector.x, dims.vector.y = float(size[0]), float(size[1])
+    dims.vector.z = float(sum(BITS[k] for k in ends))
     return dims, points_msg(goal.header, cars), points_msg(goal.header, occ), goal
 
 
@@ -70,8 +75,9 @@ class GoalSender:
     def __init__(self, node):
         self.pubs = [node.create_publisher(kind, name, 10) for kind, name in TOPICS]
 
-    def send(self, pose, size, cars, now, occ=()):
-        for pub, msg in zip(self.pubs, pack(pose, size, cars, now, occ), strict=False):
+    def send(self, pose, size, cars, now, occ=(), ends=()):
+        msgs = pack(pose, size, cars, now, occ, ends)
+        for pub, msg in zip(self.pubs, msgs, strict=False):
             pub.publish(msg)
 
 
@@ -83,6 +89,7 @@ class GoalInbox:
     def __init__(self, node, on_goal):
         # 시각 -> (길이, 폭) / [(x, y), ...]
         self.sizes = {}
+        self.ends = {}  # 시각 -> 이웃 칸 없는 끝 (-1, 1)
         self.cars = {}
         self.occ = {}
         self.on_goal = on_goal
@@ -98,7 +105,9 @@ class GoalInbox:
         return {**dict(list(store.items())[-4:]), key: value}  # 최근 5 개
 
     def on_size(self, msg):
-        self.sizes = self.keep(self.sizes, stamp(msg), (msg.vector.x, msg.vector.y))
+        t, z = stamp(msg), int(round(msg.vector.z))
+        self.sizes = self.keep(self.sizes, t, (msg.vector.x, msg.vector.y))
+        self.ends = self.keep(self.ends, t, tuple(k for k, b in BITS.items() if z & b))
 
     def on_cars(self, msg):
         self.cars = self.keep(

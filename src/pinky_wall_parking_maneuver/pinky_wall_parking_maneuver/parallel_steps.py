@@ -57,7 +57,8 @@ class ParallelSteps:
         self.get_logger().info(
             f'plan {ok} in {self.now() - t:.1f} s (in-slot + settle {t_in:.1f} '
             f's), gears {n}, '
-            f'slot {self.sp.length:.3f} x {self.sp.width:.3f} m | ' + '; '.join(notes)
+            f'slot {self.sp.length:.3f} x {self.sp.width:.3f} m, '
+            f'open ends {list(self.sp.open_ends)} | ' + '; '.join(notes)
         )
         self.set_phase('READY' if self.gears else 'FAIL')
 

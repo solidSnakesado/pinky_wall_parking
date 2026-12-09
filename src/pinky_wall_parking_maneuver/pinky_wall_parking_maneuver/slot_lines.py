@@ -27,7 +27,7 @@ def side_overshoot(pose, slot, sp, op):
 
 def line_boxes(slot, sp):
     """Return the front / rear neighbor slot rectangles (world Obb, line centers) if
-    keep_lines, else [].
+    keep_lines, else []. No rectangle at an end in sp.open_ends (no neighbor slot).
     """
     if not sp.keep_lines:
         return []
@@ -39,6 +39,7 @@ def line_boxes(slot, sp):
             sp.width / 2,
         )
         for sx in (-sp.length, sp.length)
+        if math.copysign(1, sx) not in sp.open_ends
     ]
 
 

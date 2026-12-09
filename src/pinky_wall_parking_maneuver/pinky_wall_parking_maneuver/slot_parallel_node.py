@@ -146,11 +146,12 @@ class SlotParallelNode(ParallelState, ParallelInputs, ParallelSteps, Node):
             if self.goal_t is not None:  # 탐색 칸 = 탐색이 잰 크기
                 if self.goal_t not in box.sizes:
                     return self.stop('FAIL no slot size')
+                length, width = box.sizes[self.goal_t]
                 self.sp = replace(
                     self.sp0,
-                    **dict(
-                        zip(('length', 'width'), box.sizes[self.goal_t], strict=False)
-                    ),
+                    length=length,
+                    width=width,
+                    open_ends=box.ends.get(self.goal_t, ()),
                 )
             self.set_phase('PLAN')
             # 물체 격자

@@ -3,7 +3,7 @@
 칸 확정과 goal
 
 역할: slot_side 쪽 후보로 최근 confirm_k 개가 confirm_tol 안이면 확정 (check), 확정 칸 평균과 이웃 차·물체 격자
-      (goal). (search_core.py 의 SearchCore 가 상속, 파일 200 줄 규칙)
+      (goal), 이웃 칸이 없는 칸 끝 (ends). (search_core.py 의 SearchCore 가 상속, 파일 200 줄 규칙)
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
@@ -14,6 +14,7 @@ import numpy as np  # 평균
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.fusion_params import pick_along  # n 번째 빈 칸
+from pinky_wall_parking_maneuver.row_end import open_ends  # 이웃 칸 없는 끝
 from pinky_wall_parking_maneuver.search_params import skip_text
 
 
@@ -78,3 +79,11 @@ class SearchConfirm:
             if math.hypot(x - cx, y - cy) <= near
         ]
         return (cx, cy, yaw), size, self.track.pucks(), occ  # 모양 무관 물체 격자
+
+    def ends(self, pose, length):
+        """Return the ends of the slot (pose, length) with no neighbor slot, judged on
+        the last image's lines (row_end.open_ends).
+        """
+        if self.robot is None:
+            return ()
+        return open_ends(self.lines, self.robot, self.fp, self.map, pose, length)

@@ -13,8 +13,15 @@
       far = 지도의 lp.far (카메라 모델로 줄인 값, 실물 camera_pinky1 0.456 m), length = 표준 칸 길이
       (FusionParams). size_free (표준 크기 없음) 면 length 대신 칸 길이 상한 len_max (가장 긴 칸도 다 보고 멈춤)
       Streak: 줄 끝이 영상 n 장 연속일 때만 넘김 (한 장만 선이 짧게 잡혀 멈추던 문제, 12-07 실물 AB_C_f_1)
+      open_ends: 확정한 칸의 앞뒤 끝 중 이웃 칸이 없는 쪽 (줄의 첫·마지막 칸). 같은 차선 쪽 선이 그 끝 나눔 선에서
+      (tol_l 안) 끝나고 그 너머 tol_l 을 지도가 봤고 선이 없으면 이웃 칸 없음 (줄 끝과 같은 판정). 못 봤으면 있다고 봄.
+      주차 계획은 없는 쪽에 이웃 칸 상자 (keep_lines) 를 두지 않음 (빈 바닥을 막아 칸 A 경로 계산이 실패하던 문제,
+      12-09 시뮬 lot_par 칸 A 와 실물 none_f_A_lp_1)
 실행: 라이브러리 (slot_search_node 에서 호출, test_row_end)
 """
+
+# --- 표준 라이브러리 ---------------------------------------------------------------
+import math  # 칸 방향
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 벡터
@@ -56,3 +63,25 @@ class Streak:
         """Return value if it is the n-th non-None value in a row, else None."""
         self.count = self.count + 1 if value else 0
         return value if self.count >= self.n else None
+
+
+def open_ends(lines, robot, fp, lmap, slot, length):
+    """Return the slot ends (-1 rear, +1 front along the slot yaw) with no neighbor
+    slot: the lane-side line ends at that divider and the floor past it is clear.
+
+    slot: (cx, cy, yaw) in the frame of lines, length: slot length (m).
+    """
+    fr = frame(lines, robot, fp)
+    if fr is None:
+        return ()
+    e, n, t0, (s0, s1) = fr
+    u = np.array([math.cos(slot[2]), math.sin(slot[2])])  # 칸 길이 방향
+    sc = float(e @ np.asarray(slot[:2]))  # 칸 중심 (선 방향 위치)
+    out = []
+    for k in (-1, 1):
+        g = math.copysign(1.0, k * float(u @ e))  # 이 끝이 선 방향 앞 (+1) / 뒤 (-1)
+        s_end = s1 if g > 0 else s0  # 그쪽 선 끝
+        past = g * (s_end - (sc + g * length / 2))  # 선 끝이 나눔 선을 넘은 길이
+        if past < fp.tol_l and lmap.clear_ahead(e * s_end + n * t0, g * e, fp.tol_l):
+            out.append(k)
+    return tuple(out)

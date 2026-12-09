@@ -81,6 +81,7 @@ class SearchCore(SearchConfirm):
         # 이 장의 중간 결과 (그림·기록용)
         self.raw = []
         self.lines = []
+        self.robot = None  # 마지막 영상의 로봇 자세
         self.boxes = []
         self.occ = []
         self.cands = []
@@ -116,7 +117,7 @@ class SearchCore(SearchConfirm):
         """Process one image taken at robot pose odom (time now, s); return True when
         the slot is confirmed.
         """
-        self.log = []
+        self.log, self.robot = [], odom
         (hl, hw, _), cars = (
             body_half(self.op),
             self.track.pucks(),
