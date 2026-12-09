@@ -5,6 +5,7 @@
       - 고치기 전 규칙 (frame, 가장 가까운 선) 은 반사 조각을 고름 (문제 재현)
       - LaneRef: 처음 고른 차선 쪽 선보다 로봇 쪽으로 lane_band 넘게 들어온 나란한 조각 (반듯한 것, 기운 것) 은 뺌.
         진짜 차선, 칸 쪽 연석 선, 나눔 선 (수직) 은 그대로. 차선이 조금씩 옮겨 보이면 (odom 쏠림) 기준이 따라감
+      - 기준 띠 안에서는 가장 긴 선을 차선으로 (12-09 이웃 블럭 밑면 조각이 띠 안에서 더 가까워 차선이 짧게 끝남)
       - Streak: 줄 끝 문장이 n 장 연속일 때만 넘김, 중간에 끊기면 처음부터
 실행: cd ~/pinky_wall_parking/src/pinky_wall_parking_maneuver && python3 -m pytest -q test/test_lane_ref.py
 """
@@ -127,6 +128,14 @@ def test_in_band_line_preferred_over_nearer_curb_piece():
     curb_here = (0.0, -0.230, 0.50, 0.70)                                           # 연석 선은 로봇 옆
     out = ref.clean([far_lane, curb_here], ROBOT)
     assert abs(frame(out, ROBOT, FP)[2] - 0.100) < 1e-6
+
+
+def test_object_edge_in_band_does_not_cut_lane():
+    """12-09 AC_B_r_near_1: a parked block's bottom edge 10 mm on the robot side of the lane (in the band, 0.21 m)."""
+    edge = (0.0, -0.090, 0.45, 0.66)                                                # 이웃 블럭 밑면 조각
+    assert abs(frame([LANE, edge, CURB], ROBOT, FP)[3][1] - 0.66) < 1e-6            # 예전 규칙 = 조각을 골라 짧은 차선
+    out = ready().clean([LANE, edge, CURB], ROBOT)
+    assert abs(frame(out, ROBOT, FP)[3][1] - 1.03) < 1e-6                           # 띠 안 가장 긴 선 = 차선 끝까지
 
 
 def test_streak_needs_n_in_a_row():

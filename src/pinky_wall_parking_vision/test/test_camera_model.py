@@ -9,6 +9,7 @@
       - 왜곡 펴기: 원본 영상의 한 점 무늬가 편 영상에서 Camera.pixel 위치로 옮겨짐, 왜곡 없으면 그대로
       - 영상 한 줄의 바닥 깊이: 멀수록 커짐 (시뮬 0.3 m 약 1.9 mm, 0.7 m 약 11 mm). depth_range(5 mm) 는 그 깊이가
         5 mm 가 되는 거리 (시뮬 약 0.48 m), 범위 끝에서는 near / far
+      - sure_range: 잰 오차 표에서 오차 <= tol 인 가장 먼 거리 (두 점 사이 보간), 표가 없으면 far
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_vision/test/test_camera_model.py
 """
 
@@ -22,6 +23,7 @@ import numpy as np                                                              
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_vision.camera_model import Camera                           # 시험 대상
+from pinky_wall_parking_vision.camera_model import CamParams                        # 카메라 값 묶음
 from pinky_wall_parking_vision.camera_model import load_camera                      # 보정 파일 읽기
 
 FILE = Path(__file__).resolve().parents[1] / "config" / "camera_pinky1.yaml"        # 1호기 보정 파일
@@ -95,3 +97,14 @@ def test_row_depth_and_range():
     r = cam.depth_range(0.005, 0.10, 0.70)
     assert 0.45 < r < 0.50 and abs(cam.row_depth(r) - 0.005) < 1e-5
     assert cam.depth_range(1.0, 0.10, 0.70) == 0.70 and cam.depth_range(1e-6, 0.10, 0.70) == 0.10
+
+
+def test_sure_range_from_measured_error_table():
+    cam = Camera(CamParams(err=((0.30, 0.002), (0.34, 0.004), (0.38, 0.008))))      # 앞 거리 m, 잰 오차 m
+    assert abs(cam.sure_range(0.005, 0.10, 0.45) - 0.35) < 1e-9                     # 4 mm 와 8 mm 사이 보간
+    assert cam.sure_range(0.010, 0.10, 0.45) == 0.45                                # 표 전체가 tol 안 = far
+    assert cam.sure_range(0.001, 0.10, 0.45) == 0.10                                # 가장 가까운 값부터 넘음 = 믿을 거리 없음
+    assert cam.sure_range(0.005, 0.10, 0.32) == 0.32                                # far 보다 멀리는 안 감
+    assert Camera().sure_range(0.005, 0.10, 0.45) == 0.45                           # 표 없음 (시뮬) = far 그대로
+    real = load_camera(str(FILE))                                                   # 실물 파일의 표: 줄 깊이 기준보다 가까움
+    assert 0.10 < real.sure_range(0.005, 0.10, 0.70) < real.depth_range(0.005, 0.10, 0.70)

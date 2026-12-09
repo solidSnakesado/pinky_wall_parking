@@ -6,6 +6,8 @@
       - 쏠림 +-3 deg/m: 보정 끔 (기본) 이면 마지막 자세 방향 오차 1.6 deg 넘음, 보정 켜면 그보다 작음
       - with_camera(px_tol 5 mm): (0.05, -0.06), (0.10, -0.06) 에서 두 장. 앞 0.385-0.435 m 의 나눔 선 (x 0.485) 은
         지도에 있고, 앞 0.615-0.665 m (한 줄 8-10 mm) 의 나눔 선 (x 0.715) 은 없음. px_tol 없으면 둘 다 있음
+      - 믿을 거리 (sure 0.36 m): 앞 0.385-0.435 m 에서만 본 나눔 선 (x 0.485) 은 lines() 에는 있고 lines(sure=True) 에는
+        없음. 앞 0.335-0.345 m 까지 다가가 두 장 더 보면 sure 선에도 있음 (2 mm 안). sure 를 안 주면 두 선 목록이 같음
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_vision/test/test_line_map.py
 """
 
@@ -54,9 +56,9 @@ def test_no_drift_finds_lines_and_slot():
     assert abs(r.length - 0.23) < 0.01 and abs(r.width - 0.12) < 0.01
 
 
-def dividers(lm):
-    """Return the x (map) of the lines across the lane."""
-    return [-d if math.sin(th) > 0 else d for th, d, _, _ in lm.lines() if abs(math.cos(th)) < 0.3]
+def dividers(lm, sure=False):
+    """Return the x (map) of the lines across the lane (sure: only from what was seen within the sure range)."""
+    return [-d if math.sin(th) > 0 else d for th, d, _, _ in lm.lines(sure) if abs(math.cos(th)) < 0.3]
 
 
 def test_far_ground_left_out_with_px_tol():
@@ -67,6 +69,18 @@ def test_far_ground_left_out_with_px_tol():
         xs = dividers(lm)
         assert any(abs(v - 0.485) < 0.015 for v in xs), (tol, xs)                  # 앞 0.385-0.435 m: 있음
         assert any(abs(v - 0.715) < 0.01 for v in xs) == (tol is None), (tol, xs)  # 앞 0.615-0.665 m
+
+
+def test_sure_lines_need_a_near_view():
+    lm, same = LineMap(sure=0.36), LineMap()
+    for x in (0.05, 0.10):                                                          # 나눔 선 x 0.485 = 앞 0.385-0.435 m
+        lm.add(render((x, -0.06, 0.0)), (x, -0.06, 0.0))
+        same.add(render((x, -0.06, 0.0)), (x, -0.06, 0.0))
+    assert any(abs(v - 0.485) < 0.015 for v in dividers(lm)) and not dividers(lm, sure=True)
+    assert same.lines(sure=True) == same.lines()                                    # 믿을 거리 = far 이면 같은 선
+    for x in (0.14, 0.15):                                                          # 앞 0.335-0.345 m
+        lm.add(render((x, -0.06, 0.0)), (x, -0.06, 0.0))
+    assert any(abs(v - 0.485) < 0.002 for v in dividers(lm, sure=True)), dividers(lm, sure=True)
 
 
 def test_correction_reduces_heading_drift():

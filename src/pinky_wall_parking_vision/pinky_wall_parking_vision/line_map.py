@@ -16,6 +16,10 @@
       clear_ahead: 선 끝 너머 바닥을 봤고 선이 없는지 (탐색의 줄 끝 판정, row_end)
       with_camera(px_tol=...): 영상 한 줄이 바닥 px_tol 보다 넓은 먼 바닥은 지도에 넣지 않음 (lp.far 를 카메라 모델로 줄임).
         12-04 시뮬: 출발 직후 0.64-0.70 m (한 줄 9-11 mm) 의 앞 나눔 선으로 칸을 확정해 앞뒤 오차 최대 6.3 mm
+      믿을 거리 (sure, m): 그 안에서 본 것만 따로 센 격자를 하나 더 둔다 (evidence / lines 의 sure=True).
+        with_camera 는 카메라 파일의 잰 오차 표에서 오차 <= px_tol 인 거리 (camera_model.sure_range) 를 씀. 표가 없으면 far 와 같음.
+        12-09 실물: 앞 0.36 m 넘는 가로 선은 8-13 mm 어긋나게 보이는데 (가까이서는 2 mm) 본 횟수만 세면 먼 값이 지도에 남아,
+        끝 선을 0.40-0.45 m 앞에서만 본 채 칸을 확정해 앞으로 19 mm 치우침 -> 칸 앞뒤 경계는 sure 격자의 선으로 정함 (slot_fusion)
 실행: 라이브러리 (runs/line_map_eval.py, test_line_map 에서 호출)
 """
 
@@ -75,13 +79,15 @@ def align(line, ref):
 class LineMap:
     """Evidence grid of slot lines in the map frame, built from images and odometry poses."""
 
-    def __init__(self, cam=None, lp=None, mp=None, xp=None):
+    def __init__(self, cam=None, lp=None, mp=None, xp=None, sure=None):
         self.cam, self.lp, self.mp = cam or Camera(), lp or LineParams(), mp or MapParams()
+        self.sure = self.lp.far if sure is None else sure                           # 믿을 거리 (m, 앞으로)
         self.xp = xp or ExtractParams()                                             # 선 뽑기 (대비 / 색)
         x0, x1, y0, y1 = self.mp.bounds
         self.size = (int(round((x1 - x0) / self.lp.res)) + 1, int(round((y1 - y0) / self.lp.res)) + 1)
         self.hit = np.zeros(self.size[::-1], np.uint16)                             # 선으로 보인 횟수
         self.seen = np.zeros(self.size[::-1], np.uint16)                            # 보인 횟수
+        self.hit_s, self.seen_s = self.hit.copy(), self.seen.copy()                 # 믿을 거리 안에서 본 것만
         self.corr = (0.0, 0.0, 0.0)                                                 # 지도 <- odom 보정
         self.ref, self.refs = None, []                                              # 지도 기준 차선 쪽 선
 
@@ -92,6 +98,7 @@ class LineMap:
         if px_tol:                                                                  # 먼 바닥 빼기 (한 줄 > px_tol)
             lp = kw.pop("lp", None) or LineParams()
             kw["lp"] = replace(lp, far=cam.depth_range(px_tol, lp.near, lp.far))
+            kw["sure"] = cam.sure_range(px_tol, lp.near, kw["lp"].far)              # 잰 오차 <= px_tol 인 거리
         return cls(cam=cam, **kw)
 
     def lane(self, lines, pose):
@@ -133,13 +140,16 @@ class LineMap:
         c, s = math.cos(pose[2]), math.sin(pose[2])
         t = (np.array([[c, -s], [s, c]]) @ [0.0, -lp.side] + pose[:2] - np.array(self.mp.bounds[::2])) / lp.res
         m = np.array([[c, -s, t[0]], [s, c, t[1]]], np.float32)                     # 로봇 격자 -> 지도 격자
-        self.hit += cv2.warpAffine(top, m, self.size, flags=cv2.INTER_NEAREST) > 0
-        self.seen += cv2.warpAffine(vis, m, self.size, flags=cv2.INTER_NEAREST) > 0
+        near = int(self.sure / lp.res) + 1                                          # 믿을 거리 안의 열 수
+        for hit, seen, n in ((self.hit, self.seen, top.shape[1]), (self.hit_s, self.seen_s, near)):
+            hit += cv2.warpAffine(top[:, :n], m, self.size, flags=cv2.INTER_NEAREST) > 0
+            seen += cv2.warpAffine(vis[:, :n], m, self.size, flags=cv2.INTER_NEAREST) > 0
         return pose
 
-    def evidence(self):
-        """Return the uint8 mask of map cells judged as line."""
-        ok = (self.seen >= self.mp.min_seen) & (self.hit >= self.mp.min_ratio * np.maximum(self.seen, 1))
+    def evidence(self, sure=False):
+        """Return the uint8 mask of map cells judged as line (sure: counting only views within the sure range)."""
+        hit, seen = (self.hit_s, self.seen_s) if sure else (self.hit, self.seen)
+        ok = (seen >= self.mp.min_seen) & (hit >= self.mp.min_ratio * np.maximum(seen, 1))
         return ok.astype(np.uint8) * 255
 
     def clear_ahead(self, p, e, dist):
@@ -153,11 +163,11 @@ class LineMap:
         seen, hit = self.seen[row, col], self.hit[row, col]
         return bool(np.all(seen >= self.mp.min_seen) and np.all(hit < self.mp.min_ratio * seen))
 
-    def lines(self):
-        """Return merged map-frame lines as (theta, d, s0, s1)."""
+    def lines(self, sure=False):
+        """Return merged map-frame lines as (theta, d, s0, s1) (sure: from what was seen within the sure range)."""
         off = np.array([self.mp.bounds[0], self.mp.bounds[2] + self.lp.side])       # 격자 원점 차이
         out = []
-        for th, d, s0, s1 in fit_lines(self.evidence(), self.lp):
+        for th, d, s0, s1 in fit_lines(self.evidence(sure), self.lp):
             n, e = np.array([-math.sin(th), math.cos(th)]), np.array([math.cos(th), math.sin(th)])
             out.append((th, d + n @ off, s0 + e @ off, s1 + e @ off))
         return out

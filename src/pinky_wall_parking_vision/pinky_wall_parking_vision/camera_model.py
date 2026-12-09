@@ -8,6 +8,9 @@
         rectify: initUndistortRectifyMap + remap 으로 왜곡을 편 영상 (image_proc rectify 와 같은 처리),
         편 영상의 내부 값 = P. 왜곡이 없으면 rectify 는 영상을 그대로 돌려줌
       - 재지 않은 값 (카메라 앞뒤 x, 좌우 y, 좌우 방향 yaw) 은 URDF 값 그대로
+      - depth_error (실물 파일, 없어도 됨): 앞 거리별로 잰 선 위치 오차 [[앞 거리 m, 오차 m], ...] (가까운 거리부터).
+        sure_range 가 이 표에서 오차가 tol 이하인 가장 먼 거리를 냄. 표가 없으면 (시뮬) 영상 한 줄 깊이 기준 (depth_range) 그대로.
+        재는 도구: tools/check/cam_depth_error.py (주행 녹화의 가로 선을 가까이서 본 자리와 비교)
 실행: 라이브러리 (line_slot, line_extract, line_map 에서 호출). 로봇별 파일: config/camera_pinky1.yaml
 """
 
@@ -34,6 +37,7 @@ class CamParams:
     k:      tuple = None                                                            # 내부 행렬 3 x 3 (행 순서, None = hfov)
     dist:   tuple = None                                                            # 왜곡 계수 (plumb_bob, None = 없음)
     p:      tuple = None                                                            # 편 영상 투영 3 x 4 (None = k)
+    err:    tuple = None                                                            # 앞 거리별 선 위치 오차 ((m, m), ...)
 
 
 class Camera:
@@ -42,6 +46,7 @@ class Camera:
     def __init__(self, p=None):
         p = p or CamParams()
         self.size = (p.width, p.height)                                             # 영상 크기 (px)
+        self.err = p.err                                                            # 잰 선 위치 오차 표 (없으면 None)
         if p.k is None:                                                             # 시뮬: 화각, 화면 가운데
             self.f = self.fy = (p.width / 2) / math.tan(p.hfov / 2)                 # 초점 거리 (px, 정사각 픽셀)
             self.c = (p.width / 2, p.height / 2)                                    # 주점 (픽셀 중심 + 0.5 기준)
@@ -105,6 +110,18 @@ class Camera:
             lo, hi = (mid, hi) if self.row_depth(mid) <= tol else (lo, mid)
         return lo
 
+    def sure_range(self, tol, near, far):
+        """Return the largest x in [near, far] up to which the measured line error is <= tol (far if no table)."""
+        if not self.err:
+            return far                                                              # 잰 값 없음: 줄 깊이 기준 (far) 그대로
+        d, e = np.asarray(self.err, float).T
+        over = np.nonzero(e > tol)[0]                                               # 오차가 tol 을 넘는 거리들
+        if not len(over):
+            return far
+        k = over[0]                                                                 # 처음 넘는 자리 = 그 앞까지 믿음 (두 점 사이 보간)
+        x = near if k == 0 else float(np.interp(tol, e[k - 1:k + 1], d[k - 1:k + 1]))
+        return max(near, min(far, x))
+
 
 def load_camera(path):
     """Return a Camera from a robot camera file (ost.yaml + tilt_deg, roll_deg, cam_z); '' = simulator camera."""
@@ -117,4 +134,5 @@ def load_camera(path):
         tilt_deg=float(c["tilt_deg"]), roll_deg=float(c.get("roll_deg", 0.0)),
         cam_z=float(c["cam_z"]) if "cam_z" in c else None,
         k=tuple(c["camera_matrix"]["data"]), dist=tuple(c["distortion_coefficients"]["data"]),
-        p=tuple(c["projection_matrix"]["data"]) if "projection_matrix" in c else None))
+        p=tuple(c["projection_matrix"]["data"]) if "projection_matrix" in c else None,
+        err=tuple(map(tuple, c["depth_error"])) if "depth_error" in c else None))

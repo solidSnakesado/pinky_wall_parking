@@ -6,6 +6,8 @@
       - 연석 쪽 경계: 카메라 연석 선 (간격 width +- tol_w), 없으면 표준 폭 width (칸 규격 = 사전 지식)
       - 앞뒤 경계: 1) 나눔 선 두 개 (간격 length +- tol_l)  2) 나눔 선 하나 + 표준 길이 (반대쪽은 차 끝과 겹치지 않아야)
                    3) 라이다 앞뒤 차 사이 빈 공간 (차체 끝 사이 >= length) 가운데 + 표준 길이
+        sure (line_map.lines(sure=True) = 카메라가 믿을 거리 안에서 본 선) 를 넘기면 나눔 선은 그 선만 씀:
+        멀리서만 본 나눔 선은 위치가 어긋나 (12-09 실물 8-13 mm) 칸 앞뒤 경계로 쓰지 않음. 차선·연석 선은 lines 그대로
       - 칸 띠 (0 < t < 폭) 안의 차 중심이 칸 안에 있으면 "차 있음" -> 빼고, 차체가 칸 안으로 overlap 넘게 들어와도 뺌
       - 칸은 카메라 차선 쪽 선이 보인 구간 (+- tol_l) 안에만 둠 (선 밖의 빈 곳을 칸으로 잡지 않게)
       - 차선 쪽 선은 로봇 진행 방향과 lane_deg 안으로 나란한 선만 (나눔 선 옆을 지날 때 나눔 선을 고르지 않게),
@@ -57,12 +59,13 @@ def why(diag, reason, **counts):
         diag.update(reason=reason, **counts)
 
 
-def fuse(lines, cars, robot, fp=None, diag=None, occ=None, mem=None):
+def fuse(lines, cars, robot, fp=None, diag=None, occ=None, mem=None, sure=None):
     """Return FusedSlot candidates (best first) from map lines, neighbor car centers and robot pose (x, y, yaw).
 
     If diag (dict) is given, it is filled with the reason for the result (see the module docstring).
     occ: points (Nx2, map) where the lidar saw something; None = old rule (camera slot must agree with the car gap).
     mem: DividerMemory (size_free only): also use dividers and curb width seen in earlier images.
+    sure: map lines seen within the camera's sure range; if given, dividers are taken from these only.
     """
     fp = fp or FusionParams()
     fr = frame(lines, robot, fp)
@@ -73,6 +76,8 @@ def fuse(lines, cars, robot, fp=None, diag=None, occ=None, mem=None):
         return []
     e, n, t0, lane = fr
     par, per = classify(lines, e, n, t0, fp)
+    if sure is not None:
+        per = classify(sure, e, n, t0, fp)[1]                                       # 앞뒤 경계 = 믿을 거리 안에서 본 나눔 선만
     info = {"lane_len": round(lane[1] - lane[0], 3),                                # 진단: 고른 차선 쪽 선
             "lane_deg": round(math.degrees(math.remainder(math.atan2(e[1], e[0]) - robot[2], 2 * math.pi)), 1),
             "lane_p": [tuple(round(float(v) * 1000) for v in e * s + n * t0) for s in lane],  # 양 끝점 (mm)

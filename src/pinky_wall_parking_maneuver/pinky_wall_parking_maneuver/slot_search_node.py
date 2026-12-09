@@ -117,6 +117,8 @@ class SlotSearchNode(Node):
             response.success, response.message = False, f"busy or no odom ({self.phase})"
             return response
         self.start, self.core = self.odom, SearchCore(self.p, self.fp, self.op)     # 새 탐색 (출발 = 지금 odom)
+        self.get_logger().info(f"lines seen up to {self.core.map.lp.far:.3f} m ahead, "
+                               f"slot dividers only from within {self.core.map.sure:.3f} m")
         self.set_phase("CRUISE")
         response.success, response.message = True, "started"
         return response

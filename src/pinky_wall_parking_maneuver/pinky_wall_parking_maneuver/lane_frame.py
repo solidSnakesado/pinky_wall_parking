@@ -3,7 +3,9 @@
 역할: 지도 선 (line_map.lines) 중 차선 쪽 선을 골라 (pick) 그 방향 e, 칸 쪽 법선 n, 옆 위치 t0, 보인 구간을 내고 (frame),
       나머지 선을 그 좌표에서 나란한 선 / 수직인 선으로 나눈다 (classify). ROS 미사용.
 방법: 차선 쪽 선은 로봇 진행 방향과 lane_deg 안으로 나란한 선 중 로봇에서 선분까지 가장 가까운 선.
-      차선 기준 (Lines.lane_ref, lane_ref.LaneRef) 이 있으면 그 띠 (+- lane_band) 안의 선만 고르고, 못 보면 기준 차선 그대로.
+      차선 기준 (Lines.lane_ref, lane_ref.LaneRef) 이 있으면 그 띠 (+- lane_band) 안의 선 중 가장 길게 보인 선을 고르고
+      (차선 바로 옆 이웃 물체 밑면·흰 무늬가 띠 안의 짧은 조각이 되어 가장 가까운 선으로 뽑히면 차선이 짧게 끝나 줄 끝으로
+      멈추던 문제, 12-09 메인 PC AC_B_r_near_1), 못 보면 기준 차선 그대로.
       고른 선과 lane_merge 안의 나란한 조각은 같은 선으로 묶음 (거리 = 길이 가중 평균, 보인 구간 = 합집합).
 실행: 라이브러리 (slot_fusion, lane_ref, divider_memory, lane_keep, row_end, search_record 에서 호출)
 """
@@ -16,9 +18,11 @@ import numpy as np                                                              
 
 
 def pick(lines, robot, fp, ref=None):
-    """Return (theta, d, r, s0, s1, dist) of the lane-side line candidate nearest to robot, or None.
+    """Return (theta, d, r, s0, s1, dist) of the lane-side line candidate, or None.
 
-    ref (e, n, t0, ...): only lines parallel to e (lane_deg) whose middle is within lane_band of t0 are candidates.
+    Without ref: the along-line nearest to robot. ref (e, n, t0, ...): only lines parallel to e (lane_deg) whose
+    middle is within lane_band of t0 are candidates, and the longest of them is chosen (the lane runs along the row,
+    an edge of a parked object near the lane is at most one slot long).
     """
     best, lim, p = None, math.cos(math.radians(fp.lane_deg)), np.array(robot[:2])
     for th, d, s0, s1 in lines:
@@ -31,16 +35,18 @@ def pick(lines, robot, fp, ref=None):
         else:                                                                       # 기준 선과 나란하고 그 띠 안
             mid = m * d + u * (s0 + s1) / 2
             along = abs(u @ ref[0]) >= lim and abs(float(mid @ ref[1]) - ref[2]) <= fp.lane_band
-        if along and s1 - s0 >= fp.min_lane and (best is None or dist < best[5]):
-            best = (th, d, r, s0, s1, dist)
+        if not along or s1 - s0 < fp.min_lane:
+            continue
+        if best is None or (s1 - s0 > best[4] - best[3] if ref is not None else dist < best[5]):
+            best = (th, d, r, s0, s1, dist)                                         # 기준 있으면 가장 긴 선
     return best
 
 
 def frame(lines, robot, fp):
     """Return (e, n, t0, lane s-range) of the lane-side line whose segment is nearest to robot (x, y, yaw).
 
-    If lines carries a lane reference (Lines.lane_ref from LaneRef): only lines in its band are chosen (direction and
-    position are still those of the chosen line), and if none is seen the reference lane itself is returned.
+    If lines carries a lane reference (Lines.lane_ref from LaneRef): the longest line in its band is chosen (direction
+    and position are still those of the chosen line), and if none is seen the reference lane itself is returned.
     """
     ref = getattr(lines, "lane_ref", None)
     best = pick(lines, robot, fp, ref)

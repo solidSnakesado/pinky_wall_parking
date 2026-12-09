@@ -13,6 +13,8 @@
       - diag 이유: ok / no lane line / no raw cands / outside lane / car overlap
       - 차선 쪽 선과 연석 선 끝을 잇는 기울어진 가짜 선 (시뮬 로그, 약 -23 deg) 이 있어도 차선 쪽 선을 고름
       - 표준 칸 크기 기본값 = 실물 판 (안쪽 230 x 120 + 선 폭 10) 의 선 가운데 간격: 나눔 선 하나로 채운 칸 중심이 맞음
+      - sure (믿을 거리 안에서 본 선) 를 넘기면 나눔 선은 그 선만: 멀리서만 봐 20 mm 어긋난 먼 쪽 나눔 선은 안 쓰고
+        가까이서 본 나눔 선 + 표준 길이로 칸 중심 1 mm 안. sure 에 나눔 선이 없으면 카메라 앞뒤 경계인 후보 없음
       - pick_along: 세 칸이 모두 비면 차선 방향 순서로 1·2·3 번째 = 앞·가운데·뒤 칸, 4 번째는 없음.
         앞 칸에 물체가 있으면 1 번째 = 가운데 칸
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q src/pinky_wall_parking_maneuver/test/test_slot_fusion.py
@@ -67,6 +69,15 @@ def test_two_dividers():
     assert d < 0.001 and a < 0.1 and f.side == 1
     assert abs(f.length - 0.23) < 1e-6 and abs(f.width - 0.12) < 1e-6
     assert (f.src["near"], f.src["far"], f.src["curb"]) == ("cam", "cam", "cam")
+
+
+def test_dividers_come_from_sure_lines_only():
+    lines, cars, robot = [LANE, CURB, div(0.485), div(0.735)], [to_map(c) for c in CARS], to_map((0.3, 0.0)) + (ROT,)
+    assert err(run(lines)[0])[0] > 0.005                                            # 멀리서 본 먼 쪽 나눔 선 (20 mm 어긋남) 을 씀
+    f = fuse(lines, cars, robot, FP, sure=[LANE, div(0.485)])[0]                    # 가까이서 본 것은 앞쪽 나눔 선뿐
+    assert err(f)[0] < 0.001 and (f.src["near"], f.src["far"], f.src["curb"]) == ("cam", "std", "cam")
+    none = fuse(lines, cars, robot, FP, sure=[LANE])                                # 가까이서 본 나눔 선 없음
+    assert all("cam" not in (g.src["near"], g.src["far"]) for g in none)
 
 
 def test_far_divider_only_uses_standard_length():

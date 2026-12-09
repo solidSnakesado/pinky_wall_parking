@@ -6,7 +6,8 @@
               + 옆에 주차된 물체 비켜 가기 (lane_avoid -> LaneKeep.limit. 옆 물체로는 닿기 직전에만 멈춤)
       image : LineMap.add (영상, 자세, 이웃 차 상자 + 라이다가 본 물체 자리 가림) -> 지도 선 -> LaneRef (차선보다 로봇 쪽
               조각 = 바닥 반사 뺌, 기준 확인) -> 차선을 못 본 채 lane_lost 넘게 가면 end -> LaneKeep (선 기준 주행, 선 전에는
-              라이다 이웃 줄) -> DividerMemory (size_free) -> fuse -> check -> 줄 끝 (row_end_frames 장 연속이면 end)
+              라이다 이웃 줄) -> DividerMemory (size_free) -> fuse -> check -> 줄 끝 (차선 기준이 정해진 뒤, row_end_frames 장 연속이면 end)
+              fuse 의 나눔 선 = 카메라가 믿을 거리 안에서 본 선 (LineMap.lines(sure=True)): 먼 선만 보고는 칸을 정하지 않고 더 다가감
       check : slot_side 쪽 후보만. 첫 후보 (pick n >= 1 이면 진행 방향 n 번째 빈 칸) 가 need 출처이고 최근 confirm_k 개가
               모두 평균에서 confirm_tol 안이면 확정 (image 가 True)
       goal  : 확정한 confirm_k 개의 평균 칸 (중심, 방향, 길이, 폭) + 이웃 차 + 칸 둘레 물체 격자
@@ -54,7 +55,7 @@ class SearchCore:
     def __init__(self, p, fp, op):
         self.p, self.fp, self.op = p, fp, op
         self.track, self.hits, self.scans, self.end, self.last = LidarView(op), [], 0, None, {}
-        self.map = LineMap.with_camera(p["camera_file"], p["confirm_tol"])          # 한 줄 <= confirm_tol 인 바닥만
+        self.map = LineMap.with_camera(p["camera_file"], p["confirm_tol"])          # 한 줄·잰 오차 <= confirm_tol 기준
         self.keep = LaneKeep(p["cruise_v"], p["k_yaw"], fp, side=p["slot_side"],
                              approach_deg=p["approach_deg"],                        # 선 기준 주행 (새 선, 선 전 칸 쪽으로)
                              approach_max=p["approach_max"])
@@ -101,9 +102,10 @@ class SearchCore:
             self.log.append(self.keep.text(odom))
         if self.mem is not None:
             self.mem.update(lines, odom)
-        done = self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.occ, mem=self.mem),
-                          len(lines), cars, diag, now)
-        self.end = self.streak.update(row_end(lines, odom, self.fp, self.map))      # 줄 끝 연속 장
+        done = self.check(fuse(lines, cars, odom, self.fp, diag=diag, occ=self.occ, mem=self.mem,
+                               sure=self.map.lines(sure=True)), len(lines), cars, diag, now)
+        ref = getattr(lines, "lane_ref", None) is not None                          # 차선 기준이 정해진 뒤에만 줄 끝
+        self.end = self.streak.update(row_end(lines, odom, self.fp, self.map) if ref else None)
         return done
 
     def check(self, cands, n_lines, cars, diag, now):
