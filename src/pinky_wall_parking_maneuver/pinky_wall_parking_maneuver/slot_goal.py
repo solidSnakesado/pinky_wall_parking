@@ -51,6 +51,16 @@ def points_msg(header, pts):
 BITS = {-1: 1, 1: 2}  # 이웃 칸 없는 끝 -> goal_size z 비트
 
 
+def bits_of(ends):
+    """Return the bit number of the slot ends with no neighbor slot (-1 / +1)."""
+    return sum(BITS[k] for k in ends)
+
+
+def ends_of(bits):
+    """Return the slot ends (-1 / +1) in the bit number bits (bits_of reversed)."""
+    return tuple(k for k, b in BITS.items() if int(round(bits)) & b)
+
+
 def pack(pose, size, cars, now, occ=(), ends=()):
     """Return (size, cars, occ, goal) messages: slot pose (x, y, yaw), size (length,
     width), cars, cells, ends with no neighbor slot (-1 / +1); time now.
@@ -64,7 +74,7 @@ def pack(pose, size, cars, now, occ=(), ends=()):
     )
     dims = Vector3Stamped(header=goal.header)  # goal 과 같은 시각
     dims.vector.x, dims.vector.y = float(size[0]), float(size[1])
-    dims.vector.z = float(sum(BITS[k] for k in ends))
+    dims.vector.z = float(bits_of(ends))
     return dims, points_msg(goal.header, cars), points_msg(goal.header, occ), goal
 
 
@@ -106,9 +116,9 @@ class GoalInbox:
         return {**dict(list(store.items())[-4:]), key: value}  # 최근 5 개
 
     def on_size(self, msg):
-        t, z = stamp(msg), int(round(msg.vector.z))
+        t = stamp(msg)
         self.sizes = self.keep(self.sizes, t, (msg.vector.x, msg.vector.y))
-        self.ends = self.keep(self.ends, t, tuple(k for k, b in BITS.items() if z & b))
+        self.ends = self.keep(self.ends, t, ends_of(msg.vector.z))
 
     def on_cars(self, msg):
         self.cars = self.keep(

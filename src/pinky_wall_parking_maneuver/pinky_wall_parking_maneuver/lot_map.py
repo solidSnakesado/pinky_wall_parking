@@ -9,7 +9,8 @@
   써서 두 파일에 같은 숫자를 두 번 적지 않음. entry (입구 화살표 선 이름): 출발 자세 = 그 선 꼬리 (p0), 방향 = p0 -> p1
   (도면의 입구 길 가운데). entry 가 없으면 장면 start. 장면 좌표 = 지도 좌표
 - 계산: 진행 방향 (출발 방향과 같은 쪽 차선 방향), 칸 쪽 (진행 기준 +1 오른쪽 / -1 왼쪽), 나눔 선 위치 (진행 방향 거리),
-        탐색 시작 자세 (첫 나눔 선 lead 앞, 차선 쪽 선에서 offset 만큼 로봇 쪽), 탐색 거리, 칸 중심 (평가 정답), 칸 크기
+        탐색 시작 자세 (첫 나눔 선 lead 앞, 차선 쪽 선에서 offset 만큼 로봇 쪽), 탐색 거리, 칸 중심 (평가 정답), 칸 크기,
+        이웃 칸이 없는 칸 끝 (줄의 첫·마지막 칸, 평가 정답)
 좌표: 지도 좌표 m, 각도 rad
 실행: 라이브러리 (lot_drive, lot_sim.launch.py, test_lot_map)
 """
@@ -142,3 +143,11 @@ def slot_center(row, yaw, name):
     n = normal_to_curb(row, u)
     p = row.lane[0] + u * (s[k] + s[k + 1]) / 2 + n * slot_size(row, u)[1] / 2
     return float(p[0]), float(p[1]), math.atan2(u[1], u[0])
+
+
+def open_ends(row, name):
+    """Return the ends of slot name with no neighbor slot in the row (-1 behind, +1
+    ahead along slot_center yaw = travel): the first and the last slot of the row.
+    """
+    k = row.slots.index(name)
+    return tuple(e for e, edge in ((-1, 0), (1, len(row.slots) - 1)) if k == edge)

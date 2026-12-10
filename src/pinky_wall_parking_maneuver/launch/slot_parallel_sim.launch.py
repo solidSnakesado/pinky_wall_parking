@@ -81,6 +81,7 @@ def setup(context):
         'slot_y': sy,
         'slot_yaw_deg': slot_yaw - math.degrees(yaw),
         'slot_side': 1,
+        'slot_open_ends': int(arg['slot_open_ends'] or 0),  # 평가 정답 (slot_goal 비트)
         'length': float(arg['slot_length']),
         'style': arg['style'],
         'entry_gear': int(arg['entry_gear']),

@@ -7,22 +7,33 @@
       - 첫 칸 (뒤 끝 = 선 시작) 은 뒤 끝 (-1) 만, 마지막 칸은 앞 끝 (+1) 만, 가운데 칸은 없음
       - 선 시작 너머를 못 봤으면 이웃 칸이 있다고 봄 (없음)
       - 칸 방향이 진행 방향과 반대여도 같은 끝 (칸 좌표) 을 냄
-      - open_ends 에 든 끝은 line_boxes 가 상자를 만들지 않음, goal_size z 로 오감
+      - open_ends 에 든 끝은 line_boxes 가 상자를 만들지 않고 line_intrusion 이 침범으로 안 셈,
+        goal_size z 비트로 오감
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
         src/pinky_wall_parking_maneuver/test/test_open_ends.py
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import math  # 칸 방향
+from dataclasses import replace  # 칸 파라미터 바꾸기
 
 # --- ROS 2 -------------------------------------------------------------------------
 from builtin_interfaces.msg import Time  # 메시지 시각
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.fusion_params import FusionParams  # 칸 규격
+from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체 치수
 from pinky_wall_parking_maneuver.row_end import open_ends  # 시험 대상
-from pinky_wall_parking_maneuver.slot_goal import GoalInbox, GoalSender
-from pinky_wall_parking_maneuver.slot_lines import line_boxes  # 시험 대상
+from pinky_wall_parking_maneuver.slot_goal import (
+    GoalInbox,
+    GoalSender,
+    bits_of,
+    ends_of,
+)
+from pinky_wall_parking_maneuver.slot_lines import (
+    line_boxes,  # 시험 대상
+    line_intrusion,  # 시험 대상
+)
 from pinky_wall_parking_maneuver.slot_parallel import Slot, SlotParams
 from pinky_wall_parking_vision.line_map import LineMap  # 선 지도
 
@@ -74,8 +85,24 @@ def test_line_boxes_skip_open_end():
     slot = Slot(0.5, 0.0, 0.0)
     sp = SlotParams(length=L, keep_lines=True, line_margin=0.006)
     assert len(line_boxes(slot, sp)) == 2
-    (box,) = line_boxes(slot, SlotParams(**{**sp.__dict__, 'open_ends': (-1,)}))
+    (box,) = line_boxes(slot, replace(sp, open_ends=(-1,)))
     assert box.cx > slot.cx  # 남은 상자 = 앞 (+x)
+
+
+def test_line_intrusion_skips_open_end():
+    op, slot = ObsParams(), Slot(0.5, 0.0, 0.0)
+    sp = SlotParams(length=L)
+    off = (op.body_x[0] + op.body_x[1]) / 2  # 차체 중심 (base 기준)
+    for k in (-1, 1):  # 차체 중심 = 뒤 / 앞 나눔 선
+        pose = slot.to_world((k * L / 2 - off, 0.0, 0.0))
+        assert line_intrusion(pose, slot, sp, op) > 0.0
+        assert line_intrusion(pose, slot, replace(sp, open_ends=(k,)), op) == 0.0
+        assert line_intrusion(pose, slot, replace(sp, open_ends=(-k,)), op) > 0.0
+
+
+def test_bits_round_trip():
+    for e in ((), (-1,), (1,), (-1, 1)):
+        assert ends_of(bits_of(e)) == e and ends_of(float(bits_of(e))) == e
 
 
 class Wire:

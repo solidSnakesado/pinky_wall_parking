@@ -52,4 +52,5 @@ NODE_ARGS = [
     ('start_x', ''),
     ('size_free', 'false'),
     ('slot_yaw', ''),
+    ('slot_open_ends', '0'),
 ]  # 노드 / 장면 인자

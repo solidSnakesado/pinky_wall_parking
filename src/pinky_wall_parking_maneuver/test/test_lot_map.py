@@ -5,6 +5,7 @@
       - 진행 = -x (입구에서 왼쪽), 칸 = 진행 오른쪽, 칸 240 x 130 (선 가운데), 칸 A 중심 (0.960, 1.385)
       - 탐색 시작 = 첫 나눔 선 (x 1.08) lead 앞, 차선 쪽 선 (y 1.32) 에서 탐색 옆 거리 (LaneKeep.offset) 만큼
         로봇 쪽
+      - 이웃 칸 없는 끝 = 첫 칸 A 는 뒤 (-1), 마지막 칸 C 는 앞 (+1), 가운데 칸 B 는 없음
       - 칸 수와 나눔 선 수가 안 맞는 지도는 읽을 때 오류
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
         src/pinky_wall_parking_maneuver/test/test_lot_map.py
@@ -22,6 +23,7 @@ import yaml  # 틀린 지도 만들기
 from pinky_wall_parking_maneuver.lane_keep import LaneKeep  # 탐색 옆 거리
 from pinky_wall_parking_maneuver.lot_map import (
     load_lot,  # 시험 대상
+    open_ends,  # 시험 대상
     search_span,  # 시험 대상
     search_start,  # 시험 대상
     side,  # 시험 대상
@@ -65,6 +67,11 @@ def test_search_start_is_lead_before_the_first_divider(lot):
     x, y, a = search_start(row, yaw, off, 0.3)
     assert (x, y) == pytest.approx((1.08 + 0.3, 1.32 - off))
     assert abs(abs(a) - math.pi) < 1e-9
+
+
+def test_open_ends_are_the_row_ends(lot):
+    row = lot.rows['PAR']
+    assert [open_ends(row, k) for k in 'ABC'] == [(-1,), (), (1,)]
 
 
 def test_divider_count_must_match_slots(tmp_path):

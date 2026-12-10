@@ -13,12 +13,14 @@
          정답 위치가 한 샘플 사이에 가장 크게 바뀐 거리 (튄 값 확인)
 - 출력 : DONE / STOP / FAIL 때 요약 한 줄 (최종 칸 좌표 차체 중심 x, y, yaw 를 정답과 odom 으로)
 - 파라미터: slot_x, slot_y, slot_yaw_deg, slot_side (정답 칸, slot_parallel_node 와 같은 값, odom
-  기준) + SlotParams
+  기준), slot_open_ends (정답 칸의 이웃 칸 없는 끝, slot_goal 비트: 1 뒤, 2 앞, 그 끝은 침범으로
+  안 셈) + SlotParams
 실행: ros2 launch pinky_wall_parking_maneuver slot_parallel_sim.launch.py eval:=true ...
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import math  # 각도
+from dataclasses import replace  # 이웃 칸 없는 끝
 
 # --- ROS 2, 외부 라이브러리 -------------------------------------------------------
 from geometry_msgs.msg import PoseStamped  # 정답 자세
@@ -43,6 +45,7 @@ from pinky_wall_parking_maneuver.ros_helpers import (
     declare,  # dataclass 파라미터
     run,  # 노드 실행 (Ctrl+C 처리)
 )
+from pinky_wall_parking_maneuver.slot_goal import ends_of  # 비트 -> 칸 끝
 from pinky_wall_parking_maneuver.slot_lines import (
     line_intrusion,  # 칸 선 침범 깊이
     side_overshoot,  # 폭 방향 선 넘침
@@ -68,8 +71,10 @@ class SlotParallelEval(EvalReport, Node):
                 ('slot_yaw_deg', 0.0),
                 ('slot_side', 1),
                 ('max_parked', 10),
+                ('slot_open_ends', 0),
             )
         }
+        self.sp = replace(self.sp, open_ends=ends_of(p['slot_open_ends']))
         self.slot = Slot(
             p['slot_x'],
             p['slot_y'],
@@ -92,7 +97,8 @@ class SlotParallelEval(EvalReport, Node):
         self.create_timer(0.05, self.on_timer)  # 20 Hz
         self.get_logger().info(
             f'slot_parallel_eval ready: slot ({self.slot.cx:.3f}, {self.slot.cy:.3f}), '
-            f'length {self.sp.length:.3f}, width {self.sp.width:.3f}'
+            f'length {self.sp.length:.3f}, width {self.sp.width:.3f}, '
+            f'open ends {list(self.sp.open_ends)}'
         )
 
     def reset(self):

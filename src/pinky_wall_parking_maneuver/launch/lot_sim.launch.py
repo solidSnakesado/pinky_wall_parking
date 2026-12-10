@@ -46,12 +46,14 @@ from launch_ros.actions import Node  # 노드 실행
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_map import (
     load_lot,  # 지도
+    open_ends,  # 이웃 칸 없는 끝 (평가 정답)
     search_span,  # 탐색 거리 한도
     side,  # 칸 쪽
     slot_center,  # 평가 정답 칸
     slot_size,  # 칸 크기
     travel,  # 진행 방향
 )
+from pinky_wall_parking_maneuver.slot_goal import bits_of  # 칸 끝 -> 비트
 
 OWN = [
     ('map', 'lot_v28_map.yaml'),
@@ -111,7 +113,8 @@ def setup(context):
             f'row {row.name}: slots on the left are not supported yet (stage 3)'
         )
     length, width = slot_size(row, travel(row, yaw))
-    sx, sy, syaw = slot_center(row, yaw, arg['slot'] or row.slots[0])
+    name = arg['slot'] or row.slots[0]  # 평가 정답 칸
+    sx, sy, syaw = slot_center(row, yaw, name)
     lead = float(arg['lead_max'])
     jx = jy = ja = 0.0
     if arg['seed']:  # 같은 seed = 같은 출발
@@ -124,7 +127,7 @@ def setup(context):
     print(
         f'[lot_sim] map {arg["map"]} row {row.name} slots {row.slots} '
         f'({length:.3f} x {width:.3f}), truth '
-        f'{arg["slot"] or row.slots[0]} ({sx:.3f}, {sy:.3f}), seed '
+        f'{name} ({sx:.3f}, {sy:.3f}) open ends {open_ends(row, name)}, seed '
         f'{arg["seed"] or "-"} start offset '
         f'({jx * 1000:+.1f}, {jy * 1000:+.1f}) mm {ja:+.2f} deg'
     )
@@ -142,6 +145,7 @@ def setup(context):
         'slot_x': f'{sx:.4f}',
         'slot_y': f'{sy:.4f}',
         'slot_yaw': f'{math.degrees(syaw):.3f}',
+        'slot_open_ends': str(bits_of(open_ends(row, name))),
         'max_dist': f'{search_span(row, yaw, lead):.4f}',
         'start_x': f'{x + jx:.4f}',
         'start_y': f'{y + jy:.4f}',
