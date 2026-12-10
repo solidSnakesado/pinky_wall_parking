@@ -10,6 +10,8 @@
         뒤 UTURN (지도에 출구 길이 없으면 PAR_FULL 에서 멈춤), 탐색 FAIL (차선 놓침·앞 물체)·주차
         FAIL -> FAIL
       - 기록: 시작 기록에 판단 (줄 고르기), 상태마다 지도 자세
+      - 직각 3a (front / rear, 줄 N·M·P): 바로 PERP_PARK (perp_park/start 호출) -> 주차 DONE ->
+        PARKED, FAIL -> FAIL
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
         src/pinky_wall_parking_maneuver/test/test_lot_drive.py
 """
@@ -141,4 +143,24 @@ def test_park_failure_and_unknown_type(lot):
     d.on_park('STOP scan point inside the body')
     assert d.state == 'FAIL'
     with pytest.raises(ValueError):
-        LotDrive(lot, 'front', 0.49)  # 3 단계 전
+        LotDrive(lot, 'side', 0.49)  # 없는 주차 종류
+    with pytest.raises(ValueError):
+        LotDrive(lot, 'front', 0.49)  # 직각은 직각 줄 (N / M / P) 이어야 함
+
+
+@pytest.mark.parametrize('park_type', ['front', 'rear'])
+def test_perp_3a_parks_at_the_map_slot(lot, park_type):
+    d = LotDrive(lot, park_type, 0.49, row='P')
+    assert d.begin(ODOM0, 0.0) and d.state == 'PERP_PARK'
+    assert (
+        d.calls == ['perp_park/start'] and d.step(ODOM0, 0.1) is None
+    )  # 주차 노드가 달림
+    assert d.records[0]['decision']['choice'] == 'P'
+    d.on_park('PLAN')
+    assert d.state == 'PERP_PARK'
+    d.on_park('DONE')
+    assert d.state == 'PARKED'
+    f = LotDrive(lot, park_type, 0.49, row='N')
+    f.begin(ODOM0, 0.0)
+    f.on_park('FAIL align limit')
+    assert f.state == 'FAIL' and 'align limit' in f.records[-1]['reason']

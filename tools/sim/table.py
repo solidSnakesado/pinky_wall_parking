@@ -60,8 +60,8 @@ def row(path):
     res = 'search ' + res if end else grab(r'EVAL (DONE|STOP|FAIL)', ev)
     res = 'no result' if res == '-' else res
     note = re.search(
-        r'slot parallel (DONE \([^)]*\)|FAIL[^\n]*)',
-        find(r'slot parallel (DONE \(|FAIL)'),
+        r'(?:slot parallel|perp park) (DONE \([^)]*\)|FAIL[^\n]*)',
+        find(r'(slot parallel|perp park) (DONE \(|FAIL)'),
     )
     if note and '(' in note.group(1):
         res += ' ' + note.group(1)[5:]

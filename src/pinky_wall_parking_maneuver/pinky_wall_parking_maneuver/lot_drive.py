@@ -8,6 +8,8 @@
       -> PAR_PARK (slot_parallel 이 주차) -> PARKED. 칸이 다 차면 (탐색 END) -> UTURN (U 턴 화살표를
       차례로 따라감) -> TO_EXIT (출구 화살표 머리까지) -> EXITED. 지도에 U 턴·출구가 없으면 PAR_FULL
       에서 멈춤.
+      직각 (park_type front / rear, 3a) = IDLE -> PERP_PARK (perp_park 이 지도 정답 칸에 주차) ->
+      PARKED.
       어디서든 자식 노드 실패 = FAIL. 지도 길 (ENTER, UTURN, TO_EXIT) 은 이 노드가 달리고, 앞에 물체가
       있다고 노드가 알리면 (blocked) 멈췄다가 비켜지면 다시 감
 방법: docs/lot_drive.md, 길 계산은 lot_route.
@@ -45,11 +47,15 @@ class LotDrive(LotBase):
             'start',
             decision={
                 'name': 'row',
-                'options': sorted(self.lot.rows),
-                'choice': 'PAR',
+                'options': sorted(self.lot.rows) + sorted(self.lot.perp),
+                'choice': self.row,
                 'rule': f'park_type {self.park_type}',
             },
         )
+        if self.park_type != 'parallel':  # 3a: 차로에서 출발, 정답 칸 (탐색은 3b)
+            self.calls.append('perp_park/start')
+            self.go('PERP_PARK', 'park_start', rule='3a: slot from the map (truth)')
+            return True
         gears, lead, goal = lane_change(
             odom,
             self.pose,
@@ -148,10 +154,12 @@ class LotDrive(LotBase):
             self.next_leg(odom)
 
     def on_park(self, text):
-        """slot_parallel/state text: DONE -> PARKED, FAIL / STOP ... -> FAIL."""
-        if self.state != 'PAR_PARK':
+        """slot_parallel/state or perp_park/state text: DONE -> PARKED, FAIL / STOP ...
+        -> FAIL.
+        """
+        if self.state not in ('PAR_PARK', 'PERP_PARK'):
             return
         if text == 'DONE':
             self.go('PARKED', 'parked')
         elif text.startswith(('FAIL', 'STOP')):
-            self.go('FAIL', 'fail', reason=f'slot_parallel: {text}')
+            self.go('FAIL', 'fail', reason=f'{self.state}: {text}')

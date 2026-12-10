@@ -19,7 +19,7 @@ from pinky_wall_parking_maneuver.pose_math import (
     relative,  # 상대 자세
 )
 
-PARK_TYPES = ('parallel',)  # 2 단계 (front, rear 는 3 단계)
+PARK_TYPES = ('parallel', 'front', 'rear')  # 평행 / 직각 전방·후방 (3 단계)
 DRIVES = ('ENTER', 'UTURN', 'TO_EXIT')  # 이 노드가 지도 길을 달리는 상태
 
 
@@ -29,13 +29,21 @@ def rnd(v, k=4):
 
 class LotBase:
     """Parking-lot drive sequence base. lot = lot_map.Lot, park_type, lead_max (m), cp =
-    CarParams.
+    CarParams, row = row name (PAR, or N / M / P for front / rear).
     """
 
-    def __init__(self, lot, park_type, lead_max, cp=None):
+    def __init__(self, lot, park_type, lead_max, cp=None, row='PAR'):
         if park_type not in PARK_TYPES:
             raise ValueError(f'park_type must be one of {PARK_TYPES}: {park_type}')
-        self.lot, self.park_type, self.lead_max = lot, park_type, lead_max
+        rows = lot.rows if park_type == 'parallel' else lot.perp  # 평행 / 직각 줄
+        if row not in rows:
+            raise ValueError(f'row {row} is not a {park_type} row: {sorted(rows)}')
+        self.lot, self.park_type, self.lead_max, self.row = (
+            lot,
+            park_type,
+            lead_max,
+            row,
+        )
         self.cp = cp or CarParams()
         self.offset = LaneKeep(0.0, 0.0).offset  # 탐색이 맞추는 선 옆 거리 (같은 값)
         self.state, self.odom0, self.follow = 'IDLE', None, None

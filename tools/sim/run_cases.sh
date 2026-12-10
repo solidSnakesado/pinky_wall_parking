@@ -32,6 +32,7 @@ set -u                                                   # ROS setup 파일은 s
 
 LAUNCH=slot_parallel_sim.launch.py START_SRV=/slot_search/start SEED=0 BAG_TOPICS=""
 END_PAT="EVAL (DONE|STOP|FAIL)|slot search (FAIL|END)"
+STATE_PAT="(lot drive|slot search|slot parallel|perp park)"  # 진행 줄에 보일 상태
 source "$HERE/cases/$SET.sh"                             # COMMON, CASES, REPEAT_DEFAULT (+ 위 값 바꾸기)
 RTF=${RTF:-2}
 EXTRA=${EXTRA:-}
@@ -101,7 +102,9 @@ if [[ " $* " != *" --table "* ]]; then
       timeout 10 ros2 service call "$START_SRV" std_srvs/srv/Trigger < /dev/null > /dev/null 2>&1
       for s in $(seq 1 "$LIMIT"); do
         grep -qE "$END_PAT" "$log" && break
-        if [ $((s % 30)) = 0 ]; then echo "  ... $s s: $(grep -oE "(lot drive|slot search|slot parallel) [A-Z_]+" "$log" | tail -1)"; fi
+        if [ $((s % 30)) = 0 ]; then
+          echo "  ... $s s: $(grep -oE "$STATE_PAT [A-Z_]+" "$log" | tail -1)"
+        fi
         sleep 1
       done
       grep -qE "$END_PAT" "$log" || echo "  !! 시간 제한 ($LIMIT s) 으로 종료"

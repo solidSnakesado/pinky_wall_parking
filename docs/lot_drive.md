@@ -15,6 +15,11 @@
   (줄의 차선 쪽 선) 를 넘는 경로 (돌 때 뒤끝이 바깥으로 쏠림, 줄 끝에서 칸 쪽으로 기울어 서 있으면 생김)
 - 앞 감시 (lot_guard): 지도 길 (ENTER, UTURN, TO_EXIT) 동안 라이다 점이 차체 앞 guard_gap 안 (폭 = 차체 반폭 + 장애물
   여유) 에 2 점 이상이면 멈춰 기다림 (guard_wait 기록), 비켜지면 다시 감 (guard_clear). 탐색 노드 앞 감시와 같은 함수·값
+- 직각 3a (park_type front / rear, row N / M / P): 출발 = 그 줄 차로에서 정답 칸과 나란한 자리 (lot_perp.perp_start,
+  lot_sim 이 정함), 바로 PERP_PARK: perp_park/start 를 부르고 perp_park 노드가 지도 정답 칸 (파라미터, 센서 오차 없음)
+  에 주차 (관측 -> Hybrid A* -> 주행 -> 칸 안이 아니면 빼었다 다시 넣기 1 번). 3b 에서 탐색으로 칸을 찾게 바뀜.
+  직각 칸 계산 (perp_park): 평행 칸 계산을 90 도 돌린 칸에 그대로 씀 (양옆 이웃 칸 상자·침범 = 돌린 칸의 앞뒤,
+  뒤 선 = 칸의 앞쪽, 입구 = open end). 칸 안 = 차체 네 모서리가 칸 선에서 line_margin 안쪽
 - 자세: 지도 좌표 = 출발 자세 (지도 start) 에서 odom 변화만큼 (odom 원점이 어디든 됨, 실물 누적 odom 도)
 - 판단 기록 (학습 데이터): 판단·상태가 바뀔 때마다 dict (record) -> 노드가 lot_drive/debug 에 JSON 으로 발행, bag 녹화.
   내용: t, event, state, park_type, pose (지도 좌표), decision (name, options, choice, rule) 또는 이유
