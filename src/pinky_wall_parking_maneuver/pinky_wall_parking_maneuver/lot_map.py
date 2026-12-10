@@ -7,7 +7,8 @@
 - 지도 파일 (YAML): scene (선 좌표가 든 장면 파일, 지도 파일 폴더 기준), rows (줄 이름 -> kind, lane (차선 쪽 선
   이름), curb (반대쪽 선 이름), dividers (나눔 선 이름 앞부분), slots (칸 이름, 진행 순서)). 좌표 숫자는 장면 선을 그대로
   써서 두 파일에 같은 숫자를 두 번 적지 않음. entry (입구 화살표 선 이름): 출발 자세 = 그 선 꼬리 (p0), 방향 = p0 -> p1
-  (도면의 입구 길 가운데). entry 가 없으면 장면 start. 장면 좌표 = 지도 좌표
+  (도면의 입구 길 가운데). entry 가 없으면 장면 start. 장면 좌표 = 지도 좌표.
+  uturn (U 턴 화살표 선 이름, 따라갈 순서), exit (출구 화살표 선 이름): 줄이 다 찼을 때 나가는 길 (lot_route)
 - 계산: 진행 방향 (출발 방향과 같은 쪽 차선 방향), 칸 쪽 (진행 기준 +1 오른쪽 / -1 왼쪽), 나눔 선 위치 (진행 방향 거리),
         탐색 시작 자세 (첫 나눔 선 lead 앞, 차선 쪽 선에서 offset 만큼 로봇 쪽), 탐색 거리, 칸 중심 (평가 정답), 칸 크기,
         이웃 칸이 없는 칸 끝 (줄의 첫·마지막 칸, 평가 정답)
@@ -17,7 +18,7 @@
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import math  # 각도
-from dataclasses import dataclass  # 줄 묶음
+from dataclasses import dataclass, field  # 줄 묶음
 from pathlib import Path  # 장면 파일 경로
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
@@ -40,6 +41,8 @@ class Lot:
     start: tuple  # 출발 자세 (x, y, yaw)
     rows: dict  # 줄 이름 -> Row
     scene: str  # 장면 파일 이름 (지도 폴더 기준)
+    uturn: list = field(default_factory=list)  # U 턴 화살표 선 양 끝 [(2, 2), ...]
+    out: np.ndarray = None  # 출구 화살표 선 양 끝 (2, 2), 없으면 None
 
 
 def ends(line):
@@ -73,7 +76,9 @@ def load_lot(path):
             divs,
             list(r['slots']),
         )
-    return Lot(start, rows, spec['scene'])
+    uturn = [ends(lines[n]) for n in spec.get('uturn', [])]  # U 턴 화살표 순서
+    out = ends(lines[spec['exit']]) if 'exit' in spec else None  # 출구 화살표
+    return Lot(start, rows, spec['scene'], uturn, out)
 
 
 def travel(row, yaw):
