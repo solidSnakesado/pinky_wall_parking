@@ -4,17 +4,20 @@
 
 역할: 입구에서 시작해 차로 주행 -> 칸 탐색 -> 주차를 차례로 시킨다 (칸이 다 차면 U 턴 -> 출구). 판단은
       lot_drive.LotDrive, 여기는 ROS 입출력. 한 번에 한 노드만 cmd_vel 을 냄: 지도 길 (ENTER, UTURN,
-      TO_EXIT) 동안만 이 노드 (라이다 앞 감시 = lot_guard), 탐색 중 slot_search, 주차 중 slot_parallel.
-- 구독 : odom, scan (lot_guard), slot_search/debug (JSON, DONE / END / FAIL 과 이유),
+      TO_EXIT, 직각 탐색 PERP_SEARCH) 동안만 이 노드 (라이다 앞 감시 = lot_guard), 평행 탐색 중
+      slot_search, 주차 중 slot_parallel / perp_park.
+- 구독 : odom, scan (lot_guard), slot_search/debug, perp_search/debug (JSON, DONE / END /
+  FAIL 과 이유),
   slot_parallel/state, perp_park/state
 - 발행 : cmd_vel (지도 길 동안), lot_drive/state (String, 상태 이름), lot_drive/debug (String
   JSON, 판단 기록 = 학습 데이터)
 - 서비스: lot_drive/start (Trigger, 로봇이 지도 출발 자세에 있다고 보고 시작). 부르는 서비스: slot_search/start,
-  perp_park/start (직각 3a)
+  perp_park/start (직각 3a), perp_search/start (3b)
 - 파라미터: map_file (lot_map 지도 YAML 경로), park_type (parallel / front / rear), lead_max (탐색
   출발을 첫 나눔 선에서
   최대 얼마 앞에 둘지 m, 기본 0.49 = 시뮬 slots 묶음에서 검증된 출발 거리, tools/sim/cases/slots.sh),
-  slot (직각 3a 정답 칸 이름, 예 N7 -> 그 줄; 평행은 비움 = 줄 PAR), laser_yaw_offset_deg,
+  slot (직각 칸 이름, 예 N7 -> 그 줄; 평행은 비움 = 줄 PAR), perp_search (3b: 그 줄에서 칸 찾기,
+  칸 위치는 안 씀), laser_yaw_offset_deg,
   near_correction, guard_gap (lot_guard)
 실행: ros2 launch pinky_wall_parking_maneuver lot_sim.launch.py 뒤 ros2 service call
         /lot_drive/start std_srvs/srv/Trigger
@@ -50,8 +53,13 @@ PARAMS = (
     ('lead_max', 0.49),
     # 직각 3a 정답 칸 이름 (줄 이름을 받지 않음: N 은 ROS 파라미터 YAML 에서 bool)
     ('slot', ''),
+    ('perp_search', False),  # 3b: 직각 칸을 perp_search 로 찾기 (False = 3a 정답 칸)
 )
-CALLS = ('slot_search/start', 'perp_park/start')  # 부르는 서비스 (LotDrive.calls)
+CALLS = (
+    'slot_search/start',
+    'perp_park/start',
+    'perp_search/start',
+)  # 부르는 서비스 (LotDrive.calls)
 
 
 class LotDriveNode(LotGuard, Node):
@@ -62,7 +70,9 @@ class LotDriveNode(LotGuard, Node):
             raise ValueError('map_file parameter is required (lot map YAML)')
         lot = load_lot(p['map_file'])
         row = 'PAR' if p['park_type'] == 'parallel' else row_of(lot.perp, p['slot'])
-        self.drive = LotDrive(lot, p['park_type'], p['lead_max'], row=row)
+        self.drive = LotDrive(
+            lot, p['park_type'], p['lead_max'], row=row, search=p['perp_search']
+        )
         # odom, 발행한 기록 수, 명령 중
         self.odom = None
         self.sent = 0
@@ -74,7 +84,8 @@ class LotDriveNode(LotGuard, Node):
         )  # 판단 기록 (학습 데이터)
         self.callees = {n: self.create_client(Trigger, n) for n in CALLS}
         self.create_subscription(Odometry, 'odom', self.on_odom, 10)
-        self.create_subscription(String, 'slot_search/debug', self.on_search, 50)
+        for name in ('slot_search/debug', 'perp_search/debug'):  # 탐색 기록
+            self.create_subscription(String, name, self.on_search, 50)
         for name in ('slot_parallel/state', 'perp_park/state'):  # 주차 노드 상태
             self.create_subscription(String, name, self.on_park, 10)
         self.create_service(Trigger, 'lot_drive/start', self.on_start)
@@ -109,7 +120,7 @@ class LotDriveNode(LotGuard, Node):
         try:
             rec = json.loads(msg.data)
         except ValueError:  # 깨진 기록 하나로 멈추지 않게
-            return self.get_logger().warn('slot_search/debug: not JSON')
+            return self.get_logger().warn('search debug: not JSON')
         self.drive.on_search(rec, self.odom)  # END 면 여기서 U 턴 길 계산
         self.flush()
 

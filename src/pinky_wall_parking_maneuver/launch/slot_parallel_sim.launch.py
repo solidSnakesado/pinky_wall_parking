@@ -71,8 +71,10 @@ def setup(context):
         'start_yaw': arg['start_yaw'],
         **{n: LaunchConfiguration(n) for n, _ in SIM_ARGS},
     }
-    search = arg['search'].lower() == 'true'
-    if search:  # 칸 찾기 = 카메라 필요
+    search = (
+        arg['search'].lower() == 'true'
+    )  # perp = 3b (lot_sim 이 perp_search 를 띄움)
+    if search or arg['search'].lower() == 'perp':  # 칸 찾기 = 카메라 필요
         cfg = LaunchConfiguration('physics_config').perform(context)
         sim_args.update(camera='true', physics_config=cfg or 'mujoco_real_camera.yaml')
     slot_yaw = float(arg['slot_yaw'] or 0.0)  # 칸 방향 (장면 좌표 deg)
