@@ -8,8 +8,6 @@
 실행: 라이브러리 (lot_drive)
 """
 
-import numpy as np  # 탐색 선
-
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.car_path import (
     CarParams,  # 회전 반경, 점 간격
@@ -17,10 +15,12 @@ from pinky_wall_parking_maneuver.car_path import (
 )
 from pinky_wall_parking_maneuver.lane_keep import LaneKeep  # 탐색 목표 옆 거리
 from pinky_wall_parking_maneuver.lot_perp import search_line  # 3b 탐색 길
-from pinky_wall_parking_maneuver.lot_route import (
-    forward,  # 전진만 경로
-    length,  # 경로 길이
+from pinky_wall_parking_maneuver.lot_route import length  # 경로 길이
+from pinky_wall_parking_maneuver.lot_rows import (
+    pick_row,  # 차로의 줄 고르기
+    plan_rows,  # 줄 순서 -> 차로 묶음
 )
+from pinky_wall_parking_maneuver.lot_seen import LotSeen  # 본 선으로 바로잡기
 from pinky_wall_parking_maneuver.pose_math import (
     compose,  # 자세 곱
     relative,  # 상대 자세
@@ -29,51 +29,69 @@ from pinky_wall_parking_maneuver.search_params import DEFAULTS  # 탐색 속도
 
 PARK_TYPES = ('parallel', 'front', 'rear')  # 평행 / 직각 전방·후방 (3 단계)
 DRIVES = ('ENTER', 'UTURN', 'TO_EXIT', 'PERP_SEARCH')  # 이 노드가 지도 길을 달리는 상태
+SEARCH_NODE = 'perp_search'  # 3b 탐색 노드 (줄 선택 룰이면 줄마다 perp_search_<줄>)
 
 
 def rnd(v, k=4):
     return round(float(v), k)
 
 
-class LotBase:
+class LotBase(LotSeen):
     """Parking-lot drive sequence base. lot = lot_map.Lot, park_type, lead_max (m), cp =
     CarParams, row = row name (PAR, or N / M / P for front / rear), search = 3b (find
     the perpendicular slot with perp_search; start = where the route reaches the row
     lane, lot_perp.search_line).
     """
 
-    def __init__(self, lot, park_type, lead_max, cp=None, row='PAR', search=False):
+    def __init__(
+        self, lot, park_type, lead_max, cp=None, row='PAR', search=False, rows=()
+    ):
         if park_type not in PARK_TYPES:
             raise ValueError(f'park_type must be one of {PARK_TYPES}: {park_type}')
-        rows = lot.rows if park_type == 'parallel' else lot.perp  # 평행 / 직각 줄
-        if row not in rows:
-            raise ValueError(f'row {row} is not a {park_type} row: {sorted(rows)}')
-        self.lot, self.park_type, self.lead_max, self.row = (
-            lot,
-            park_type,
-            lead_max,
-            row,
-        )
-        self.cp = cp or CarParams()
+        self.lot, self.lead_max, self.cp = lot, lead_max, cp or CarParams()
+        self.plan = plan_rows(lot, rows) if rows else None  # 줄 선택 룰 (lot_rows)
+        self.perp_type = park_type  # 직각 줄 진입 (front / rear)
+        if self.plan and park_type == 'parallel' and set(rows) & set(lot.perp):
+            raise ValueError('rows with a perpendicular row: park_type front or rear')
+        if not self.plan and row not in (
+            lot.rows if park_type == 'parallel' else lot.perp
+        ):
+            raise ValueError(f'row {row} is not a {park_type} row')
         self.offset = LaneKeep(0.0, 0.0).offset  # 탐색이 맞추는 선 옆 거리 (같은 값)
-        self.search = bool(search) and park_type != 'parallel'  # 3b 직각 칸 찾기
-        line = search_line(lot, lot.perp[row], self.offset) if self.search else None
-        self.line = line  # 3b 탐색 길 (출발, 끝, 출구 차로), 입구에서 offset
         self.cruise = DEFAULTS['cruise_v']  # 탐색 속도 (평행 탐색과 같음)
-        self.start = self.line[0] if self.search else lot.start  # 지도 출발 자세
+        self.set_row(rows[0] if self.plan else row, search)
+        self.start = self.line[0] if self.search and not self.plan else lot.start
         self.state, self.odom0, self.follow = 'IDLE', None, None
         self.route, self.blocked = [], None  # 남은 U 턴 화살표, 앞 물체 (글)
-        self.keep = None  # 3b: 본 칸 입구 선 따라가기 (LaneKeep, odom 좌표)
         # 기록·서비스 호출 (노드가 꺼냄)
         self.t = 0.0
         self.pose = None
         self.records = []
         self.calls = []
+        self.frames = []  # (탐색 노드, 탐색 기준 자세 odom): 노드가 호출 전에 보냄
+
+    def set_row(self, row, search=True):
+        """Make row the row in use: park type, 3b search line (perpendicular rows; with
+        the row rule always searched), search service name.
+        """
+        perp = row in self.lot.perp
+        self.row, self.park_type = row, self.perp_type if perp else 'parallel'
+        self.search = perp and (bool(search) or self.plan is not None)  # 3b 칸 찾기
+        self.line = (  # 탐색 길 (출발, 끝, 출구 차로), 입구에서 offset
+            search_line(self.lot, self.lot.perp[row], self.offset)
+            if self.search
+            else None
+        )
+        self.keep = None  # 3b: 본 칸 입구 선 따라가기 (LaneKeep, odom 좌표)
+        self.seen = []  # 평행 탐색이 본 차선 쪽 선 끝점들 (odom 좌표)
+        self.join = None  # U 턴에서 탐색 선에 올라서는 자세 (지도), 처음부터면 None
+        named = self.plan is not None  # 줄마다 탐색 노드 (서비스·토픽 앞 이름)
+        self.search_node = f'{SEARCH_NODE}_{row}' if named else SEARCH_NODE
 
     # --- 좌표 ---------------------------------------------------------------------
     def to_map(self, odom):
-        """Map pose of the robot: map start composed with the odom change since
-        begin().
+        """Map pose of the robot: the anchor (map start at begin(), or the pose set by
+        LotSeen.anchor) composed with the odom change since then.
         """
         return compose(self.start, relative(self.odom0, odom))
 
@@ -99,6 +117,23 @@ class LotBase:
             }
         )
 
+    def block(self, text):
+        """Front guard from the node: text = object ahead (stop), None = clear."""
+        if self.state in DRIVES and bool(text) != bool(self.blocked):
+            self.record('guard_wait' if text else 'guard_clear', reason=text)
+        self.blocked = text
+
+    def on_park(self, text):
+        """slot_parallel/state or perp_park/state text: DONE -> PARKED, FAIL / STOP ...
+        -> FAIL.
+        """
+        if self.state not in ('PAR_PARK', 'PERP_PARK'):
+            return
+        if text == 'DONE':
+            self.go('PARKED', 'parked')
+        elif text.startswith(('FAIL', 'STOP')):
+            self.go('FAIL', 'fail', reason=f'{self.state}: {text}')
+
     def drive(self, state, event, gears, goal, cp=None, **extra):
         """Start following gears to goal (map) in state (cp: follow parameters, None =
         self.cp), or FAIL if gears is None.
@@ -115,35 +150,10 @@ class LotBase:
             **extra,
         )
 
-    def search_path(self, odom, cp):
-        """Return forward gears onto the 3b search line at the nearest reachable point
-        (the camera sees the dividers only from it), then along it to its end; or None.
+    def choose(self, names, look):
+        """Pick the row of this lane (lot_rows.pick_row), make it the row in use and
+        return the decision record.
         """
-        end = self.line[1]
-        u = np.array([np.cos(end[2]), np.sin(end[2])])
-        back = float(u @ (np.array(end[:2]) - self.start[:2]))  # 출발 옆 -> 끝 거리
-        for k in np.arange(back, 0.0, -cp.step):  # 출발 옆에서 끝 쪽으로
-            p = np.array(end[:2]) - u * k
-            goal = (float(p[0]), float(p[1]), end[2])
-            if gears := forward(odom, self.to_odom(goal), cp):
-                rest = forward(self.to_odom(goal), self.to_odom(end), cp)
-                return gears + rest if rest else None
-        return None
-
-    def keep_entrance(self, ent, odom):
-        """3b: follow the seen slot entrance line ent = (x, y, yaw, odom; perp_search)
-        at the lane-keep offset from now on (odom alone drifts: start error 3 deg ->
-        23 mm at 0.9 m, 12-10 P7_f_2 stopped beside a pillar).
-        """
-        yaw = ent[2]
-        n = np.array([-np.sin(yaw), np.cos(yaw)])  # 선 법선, 칸 쪽으로 맞춤
-        n = n if n @ (np.array(ent[:2]) - odom[:2]) > 0 else -n
-        self.keep = self.keep or LaneKeep(self.cruise, 0.0)
-        self.keep.line = (yaw, n, float(n @ np.array(ent[:2])) - self.offset)
-
-    def keep_step(self, odom):
-        """Return (v, w) along the entrance line, or None past the search end."""
-        end = self.to_odom(self.line[1])
-        if (np.array(odom[:2]) - end[:2]) @ (np.cos(end[2]), np.sin(end[2])) >= 0:
-            return None  # 줄 끝 (지도 끝을 지남)
-        return self.cruise, self.keep.turn(odom)
+        rec = pick_row(names, look)
+        self.set_row(rec['choice'])
+        return rec

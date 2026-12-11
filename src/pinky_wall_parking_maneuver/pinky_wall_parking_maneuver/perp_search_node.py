@@ -5,10 +5,13 @@
 역할: lot_drive 가 직각 칸 줄 앞 차로를 지도 길로 천천히 달리는 동안 카메라·라이다로 빈 직각 칸을 찾아 확정하고,
       확정하면 perp_park 에 칸을 넘긴다 (perp_park/goal_*). 이 노드는 cmd_vel 을 내지 않음 (주행·앞 감시·줄 끝
       = lot_drive). 계산은 perp_search_core, 센서 입력은 search_inputs (평행 탐색과 같은 코드).
-- 구독 : odom, scan, camera/image_raw (또는 compressed)
+- 토픽·서비스 이름은 노드 이름으로 시작 (기본 perp_search; 줄 선택 룰은 줄마다 perp_search_<줄> 로 띄움)
+- 구독 : odom, scan, camera/image_raw (또는 compressed), perp_search/frame (String JSON
+  [x, y, yaw] odom: 다음 탐색의 기준 자세 = 탐색 선. 로봇이 아직 선 방향이 아닐 때 lot_drive 가 보냄)
 - 발행 : perp_search/state (String), perp_search/debug (String JSON: 영상마다 후보 수·고른 칸,
   DONE 이면 goal = 학습 데이터), perp_park/goal_size, goal_cars, goal_occ, goal (slot_goal)
-- 서비스: perp_search/start (Trigger, 지금 odom = 탐색 출발, 진행 = 지금 방향)
+- 서비스: perp_search/start (Trigger, 탐색 출발 = 받은 기준 자세, 없으면 지금 odom·지금 방향),
+  perp_search/stop (Trigger, 줄 끝: 탐색을 END 로 끝냄. 안 끝내면 다른 차로에서 뒤늦게 확정함, 12-11)
 - 파라미터: image_topic, compressed, image_period, min_scans, laser_yaw_offset_deg,
   near_correction, slot_depth, slot_width (표준 직각 칸), slot_side (+1 진행 오른쪽 /
   -1 왼쪽), confirm_k, confirm_tol, camera_file
@@ -58,19 +61,15 @@ class PerpSearchNode(SearchInputs, Node):
         super().__init__('perp_search')
         self.p = p = {n: self.declare_parameter(n, v).value for n, v in PARAMS}
         self.fp, self.op, self.bridge = FusionParams(), ObsParams(), CvBridge()
-        self.phase, self.odom, self.lidar, self.start, self.core = (
-            'IDLE',
-            None,
-            None,
-            None,
-            None,
-        )
+        self.phase, self.odom, self.lidar, self.start, self.core = 'IDLE', *[None] * 4
+        self.frame, name = None, self.get_name()  # 받은 기준 자세, 토픽 앞 이름
         self.img_t, self.hist, self.cmd = -1e9, deque(maxlen=600), (0.0, 0.0)
         self.buf = Buffer()
         self.tfl = TransformListener(self.buf, self)
         self.sender = GoalSender(self, 'perp_park')
-        self.state_pub = self.create_publisher(String, 'perp_search/state', 10)
-        self.dbg_pub = self.create_publisher(String, 'perp_search/debug', 50)
+        self.state_pub = self.create_publisher(String, f'{name}/state', 10)
+        self.dbg_pub = self.create_publisher(String, f'{name}/debug', 50)
+        self.create_subscription(String, f'{name}/frame', self.on_frame, 10)
         self.create_subscription(Odometry, 'odom', self.on_odom, 10)
         self.create_subscription(
             LaserScan, 'scan', self.on_scan, qos_profile_sensor_data
@@ -81,7 +80,8 @@ class PerpSearchNode(SearchInputs, Node):
             self.on_image,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE),
         )
-        self.create_service(Trigger, 'perp_search/start', self.on_start)
+        self.create_service(Trigger, f'{name}/start', self.on_start)
+        self.create_service(Trigger, f'{name}/stop', self.on_stop)
         self.create_timer(0.05, self.on_timer)
         self.get_logger().info(
             f'perp_search ready: slot {p["slot_depth"]:.3f} x {p["slot_width"]:.3f} '
@@ -100,13 +100,23 @@ class PerpSearchNode(SearchInputs, Node):
             )
             return response
         size = (self.p['slot_depth'], self.p['slot_width'])
-        self.start, self.core = (
-            self.odom,
-            PerpSearchCore(self.p, self.fp, self.op, size),
+        self.start, self.frame = self.frame or self.odom, None  # 기준 자세는 한 번만
+        self.core = PerpSearchCore(self.p, self.fp, self.op, size)
+        self.get_logger().info(
+            f'lines seen up to {self.core.map.lp.far:.3f} m ahead, robot in the search '
+            f'frame {[round(v, 3) for v in relative(self.start, self.odom)]}'
         )
-        self.get_logger().info(f'lines seen up to {self.core.map.lp.far:.3f} m ahead')
         self.set_phase('CRUISE')
         response.success, response.message = True, 'started'
+        return response
+
+    def on_frame(self, msg):
+        self.frame = tuple(float(v) for v in json.loads(msg.data))
+
+    def on_stop(self, request, response):
+        if self.phase == 'CRUISE':
+            self.fail('stopped: row end on the map', 'END')
+        response.success, response.message = True, self.phase
         return response
 
     def fail(self, reason, phase='FAIL'):
