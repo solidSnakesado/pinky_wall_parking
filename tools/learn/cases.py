@@ -18,11 +18,11 @@ LOT_PAR = {
 }  # 이름 -> 찬 칸 (0 A, 1 B, 2 C)
 
 
-def lot_par_cases():
-    """Return [(name, options)] for the 15 lot_par conditions."""
+def lot_par_cases(shift=0.0):
+    """Return [(name, options)] for the 15 lot_par conditions, slots moved by shift."""
     out = [
-        (f'{n}_{g}', {'parked': p, 'gear': 1 if g == 'f' else -1})
+        (f'{n}_{g}', {'parked': p, 'gear': 1 if g == 'f' else -1, 'shift': shift})
         for n, p in LOT_PAR.items()
         for g in 'fr'
     ]
-    return out + [('ABC_full', {'parked': [0, 1, 2], 'gear': 1})]
+    return out + [('ABC_full', {'parked': [0, 1, 2], 'gear': 1, 'shift': shift})]

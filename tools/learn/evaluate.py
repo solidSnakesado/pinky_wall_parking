@@ -1,5 +1,7 @@
 """tools/learn/evaluate.py - 빠른 환경에서 룰과 학습 정책들을 같은 lot_par 15 조건으로 비교
 
+판 배치 (config row.boards: 시뮬 주차장, 메인 PC 3칸 폼보드 = 칸 위치 밀림) 마다 따로 평가.
+
 역할: 조건마다 eval_episodes 회 (같은 잡음 seed 를 모든 방법이 받음) 돌려 방법·학습 시드별로 성공률, 침범 mm,
       끝 앞뒤·옆 오차 mm, 걸린 시간 s (탐색 + 주차) 를 내고, 방법별로 학습 시드 평균 ± 편차를 표로.
       결정적 선택 (deterministic). 결과: <출력 폴더>/fast_eval.csv (회차마다 한 줄), fast_summary.txt.
@@ -21,6 +23,7 @@ from par_env import HERE, ParEnv, load_cfg  # 빠른 환경
 from stable_baselines3 import DQN, PPO  # 모델 읽기
 
 COLS = (
+    'board',
     'method',
     'train_seed',
     'case',
@@ -34,9 +37,9 @@ COLS = (
 )
 
 
-def episodes(env, act, n, base):
+def episodes(env, act, n, base, shift):
     """Yield (case, ep, info) for each lot_par case and episode, policy act(obs)."""
-    for name, opts in lot_par_cases():
+    for name, opts in lot_par_cases(shift):
         for ep in range(n):
             o, _ = env.reset(seed=base + ep, options=opts)  # 학습에 안 쓴 seed
             while True:
@@ -68,20 +71,27 @@ def main(out, noise='real', paths=()):
     paths = paths or sorted(glob.glob(os.path.join(HERE, '../../runs/learn/*.zip')))
     os.makedirs(out, exist_ok=True)
     rows = []
+    lc = cfg['learn']
     for method, seed, env, act in policies(paths, cfg, noise):
-        for case, ep, info in episodes(
-            env, act, cfg['learn']['eval_episodes'], cfg['learn']['seed_eval']
-        ):
-            rows.append(row(method, seed, case, ep, info))
-        mine = [
-            r['ok'] for r in rows if (r['method'], r['train_seed']) == (method, seed)
-        ]
-        print(f'{method} s{seed}: 성공 {np.mean(mine) * 100:.1f} %', flush=True)
+        for board, shift in cfg['row']['boards'].items():  # 판 배치마다
+            new = [
+                dict(row(method, seed, case, ep, info), board=board)
+                for case, ep, info in episodes(
+                    env, act, lc['eval_episodes'], lc['seed_eval'], shift
+                )
+            ]
+            rows += new
+            ok = np.mean([r['ok'] for r in new]) * 100
+            print(f'{board} {method} s{seed}: 성공 {ok:.1f} %', flush=True)
     with open(os.path.join(out, 'fast_eval.csv'), 'w', newline='') as f:
         w = csv.DictWriter(f, COLS)
         w.writeheader()
         w.writerows(rows)
-    lines = summary(rows)
+    lines = []
+    for board in cfg['row']['boards']:
+        lines += [f'[판 배치 {board}]'] + summary(
+            [r for r in rows if r['board'] == board]
+        )
     print('\n'.join(lines))
     with open(os.path.join(out, 'fast_summary.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')

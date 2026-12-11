@@ -71,7 +71,10 @@ class ParEnv(gym.Env):
         npar = replace(NoiseParams(), **(c['noise'][kind] or {}))
         self.cn = CandNoise(int(r.integers(0, 2**31)), npar)
         self.lat = c['row']['slot_lat'] + float(r.normal(0.0, c['row']['start_lat_sd']))
-        self.end_at = float(r.uniform(*c['drive']['row_end_at']))
+        sh = o['shift'] if 'shift' in o else r.uniform(*c['row']['shift_range'])
+        self.shift = float(sh)  # 이 회차의 칸 위치 밀림 (판 배치 차이)
+        self.slots = [s + self.shift for s in c['row']['slots_ahead']]
+        self.end_at = float(r.uniform(*c['drive']['row_end_at'])) + self.shift
         self.x, self.t, self.fails = 0.0, 0.0, 0
         self.tracks = Tracks(c['rule']['confirm_k'], c['rule']['assoc'])
         self.row_end = None
@@ -88,7 +91,7 @@ class ParEnv(gym.Env):
         robot = (self.x, 0.0, 0.0)
         truth = [
             FusedSlot(
-                c['row']['slots_ahead'][i],
+                self.slots[i],
                 self.lat,
                 0.0,
                 L,
@@ -128,12 +131,12 @@ class ParEnv(gym.Env):
                 return self.advance(rw['bad_action'], info)
             mx, my = t.mean()
             want = self.free()[0] if self.free() else None
-            slot = min(range(3), key=lambda i: abs(c['row']['slots_ahead'][i] - mx))
+            slot = min(range(3), key=lambda i: abs(self.slots[i] - mx))
             near = [
                 -1 if j in (-1, 3) else int(j in self.parked)
                 for j in (slot - 1, slot + 1)
             ]
-            ea, ec = mx - c['row']['slots_ahead'][slot], my - self.lat
+            ea, ec = mx - self.slots[slot], my - self.lat
             res = outcome(ea, ec, self.gear, c, near)
             if res['plan_fail']:
                 self.fails += 1
@@ -148,7 +151,7 @@ class ParEnv(gym.Env):
         d = self.cfg['drive']
         self.x += d['cruise_v'] * d['frame_dt']
         self.t += d['frame_dt']
-        if self.x > d['max_dist']:
+        if self.x > d['max_dist'] + self.shift:
             return self.finish(False, 0.0, 0.0, dict(info, result='MAX_DIST'))
         self.step_frame()
         return self.obs(), r, False, False, info
