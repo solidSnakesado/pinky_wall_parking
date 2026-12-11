@@ -12,8 +12,11 @@
 - 출발: 지도 start (장면 start). seed 가 있으면 출발을 x, y 각 ±jitter_xy m, 방향 ±jitter_deg deg 안에서
   고르게 흔듦 (같은 seed = 같은 출발). 로봇 (lot_drive) 은 흔든 값을 모르고 지도 start 에 있다고 봄 = 손으로 놓는 실물과 같음
 인자: map (sim config 의 지도 파일 이름, 기본 lot_v28_map.yaml), park_type (parallel), row (PAR),
-      slot (평가 정답 칸 이름, 비우면 줄의 첫 칸), lead_max, seed (비우면 흔들지 않음), jitter_xy, jitter_deg.
-      PASS 인자 (parked, pick, entry_gear, rtf, viewer, lidar_model, drive_model,
+      slot (평가 정답 칸 이름, 비우면 줄의 첫 칸), lead_max, seed (비우면 흔들지 않음), jitter_xy, jitter_deg,
+      cand_noise (true = 칸 후보 실물 잡음, 난수 = 조건 (parked, slot, entry_gear) + seed 의 crc32:
+      조건·회차마다 다르고 다시 돌리면 같음 = tools/sim/cases/lot_par_noisy.sh).
+      PASS 인자 (decider, policy_file, parked, pick, entry_gear, rtf, viewer, lidar_model,
+      drive_model,
       line_margin, ...) 는 준 것만 slot_parallel_sim 으로 넘김 (비우면 그 launch 기본값. 검증 조건 묶음 =
       tools/sim/cases/lot_par.sh)
 실행: ros2 launch pinky_wall_parking_maneuver lot_sim.launch.py parked:=1,2 pick:=1 \
@@ -26,6 +29,7 @@
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import importlib.util  # 시뮬 launch 의 주행 모델 표
 import os  # 경로 결합
+import zlib  # 잡음 seed (조건 + 회차)
 
 # --- ROS 2 launch ------------------------------------------------------------------
 from ament_index_python.packages import get_package_share_directory  # 패키지 설치 경로
@@ -58,8 +62,11 @@ OWN = [
     ('seed', ''),
     ('jitter_xy', '0.0'),
     ('jitter_deg', '0.0'),
+    ('cand_noise', 'false'),  # true = 칸 후보 실물 잡음 (조건 + seed 로 난수)
 ]  # 이 launch 인자
 PASS = [
+    'decider',
+    'policy_file',
     'parked',
     'pick',
     'entry_gear',
@@ -75,6 +82,16 @@ PASS = [
     'compressed',
     'physics_config',
 ]  # 준 것만 시뮬 launch 로 (기본값은 거기)
+
+
+def noise_seed(arg):
+    """Return the candidate-noise seed (-1 = off): crc32 of the case and the run seed,
+    so each case and run gets its own noise and a rerun gets the same.
+    """
+    if arg['cand_noise'].lower() != 'true':
+        return -1
+    key = f'{arg["parked"]}|{arg["slot"]}|{arg["entry_gear"]}|{arg["seed"]}'
+    return zlib.crc32(key.encode())
 
 
 def sim_launch():
@@ -105,7 +122,9 @@ def setup(context):
     extra, text = case(lot, arg, jit)
     print(
         f'[lot_sim] map {arg["map"]} {text}, seed {arg["seed"] or "-"} start offset '
-        f'({jit[0] * 1000:+.1f}, {jit[1] * 1000:+.1f}) mm {jit[2]:+.2f} deg'
+        f'({jit[0] * 1000:+.1f}, {jit[1] * 1000:+.1f}) mm {jit[2]:+.2f} deg, '
+        f'cand noise {arg["cand_noise"]}'
+        + (f' seed {noise_seed(arg)}' if noise_seed(arg) >= 0 else '')
     )
     path_sim, mod = sim_launch()
     model = arg['drive_model'] or dict(mod.SIM_ARGS)['drive_model']  # 비우면 기본
@@ -117,6 +136,7 @@ def setup(context):
         'eval': 'true',
         **extra,
     }
+    sim['cand_noise_seed'] = str(noise_seed(arg))
     drive = Node(
         package='pinky_wall_parking_maneuver',
         executable='lot_drive_node',

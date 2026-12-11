@@ -115,6 +115,9 @@ def setup(context):
                         'slot_width': float(arg['slot_width']),
                         'pick': int(arg['pick']),
                         'size_free': arg['size_free'].lower() == 'true',
+                        'cand_noise_seed': int(arg['cand_noise_seed']),
+                        'decider': arg['decider'],
+                        'policy_file': arg['policy_file'],
                         **(
                             {'max_dist': float(arg['max_dist'])}
                             if arg['max_dist']

@@ -46,10 +46,11 @@ from pinky_wall_parking_maneuver.row_end import (
 )
 from pinky_wall_parking_maneuver.search_confirm import SearchConfirm
 from pinky_wall_parking_maneuver.search_guard import guard_hit  # 탐색 중 부딪힘 막기
+from pinky_wall_parking_maneuver.search_learn import SearchLearn  # 잡음·학습 판단
 from pinky_wall_parking_maneuver.slot_fusion import fuse  # 칸 융합
 
 
-class SearchCore(SearchConfirm):
+class SearchCore(SearchConfirm, SearchLearn):
     """One search run: p = parameters (DEFAULTS keys), fp = FusionParams, op =
     ObsParams.
     """
@@ -77,6 +78,7 @@ class SearchCore(SearchConfirm):
         )  # 본 나눔 선·폭 (새 탐색)
         self.lane = LaneRef(fp)  # 차선 기준 (새 탐색)
         self.streak = Streak(p['row_end_frames'])  # 줄 끝 연속 장 수 (새 탐색)
+        self.learn_init(p)  # 칸 후보 잡음, 학습 정책 (기본 둘 다 꺼짐)
         self.dbg_t, self.log = -1e9, []  # 진단 로그 시각, 이 장의 로그
         # 이 장의 중간 결과 (그림·기록용)
         self.raw = []
@@ -163,17 +165,20 @@ class SearchCore(SearchConfirm):
             self.log.append(self.keep.text(odom))
         if self.mem is not None:
             self.mem.update(lines, odom)
+        cands = fuse(
+            lines,
+            cars,
+            odom,
+            self.fp,
+            diag=diag,
+            occ=self.occ,
+            mem=self.mem,
+            sure=self.map.lines(sure=True),
+        )
+        if self.noise is not None:
+            cands = self.noise.apply(cands, odom)
         done = self.check(
-            fuse(
-                lines,
-                cars,
-                odom,
-                self.fp,
-                diag=diag,
-                occ=self.occ,
-                mem=self.mem,
-                sure=self.map.lines(sure=True),
-            ),
+            cands,
             len(lines),
             cars,
             diag,
@@ -184,6 +189,6 @@ class SearchCore(SearchConfirm):
         )  # 차선 기준이 정해진 뒤에만 줄 끝
         self.end = self.streak.update(
             row_end(lines, odom, self.fp, self.map) if ref else None
-        )
+        ) or (self.noise and self.noise.false_end(odom))
         self.row_done = self.end is not None  # 빈 칸 없이 줄 끝 (탐색 END)
-        return done
+        return self.decide(done, cands, odom)  # 학습 정책이면 그 판단

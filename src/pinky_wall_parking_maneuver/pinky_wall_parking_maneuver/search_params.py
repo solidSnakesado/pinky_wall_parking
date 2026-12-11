@@ -20,6 +20,9 @@ DEFAULTS = {
     'guard_gap': 0.03,
     'lane_lost': 0.30,
     'camera_file': '',
+    'cand_noise_seed': -1,  # >= 0 = 칸 후보 실물 잡음 (시뮬·학습 전용, cand_noise)
+    'decider': 'rule',  # rule = 확정 규칙, policy = 학습 정책 (search_learn, 비교용)
+    'policy_file': '',  # decider policy 의 정책 npz (tools/learn/export_policy.py)
 }  # 탐색 판단 파라미터 기본값
 
 
