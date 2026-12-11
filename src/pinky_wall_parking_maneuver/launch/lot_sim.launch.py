@@ -9,10 +9,13 @@
      길이, 평가 정답 칸 = slot 인자 (지도 칸 이름) 의 중심, 칸 방향 = 진행 방향
   2. lot_drive_node: 지도 길로 차선 바꿈 -> /slot_search/start -> 주차 끝까지 (칸이 다 차면 U 턴 -> 출구)
      상태 관리, 판단 기록 (lot_drive/debug). 스캔·라이다 값은 탐색 노드와 같음 (lidar_model)
+  3. (직각 줄, perp_search:=true = 3b) perp_search_node: lot_drive 가 줄 앞 차로를 지도 길로
+     달리는 동안 칸 찾기
 - 출발: 지도 start (장면 start). seed 가 있으면 출발을 x, y 각 ±jitter_xy m, 방향 ±jitter_deg deg 안에서
   고르게 흔듦 (같은 seed = 같은 출발). 로봇 (lot_drive) 은 흔든 값을 모르고 지도 start 에 있다고 봄 = 손으로 놓는 실물과 같음
 인자: map (sim config 의 지도 파일 이름, 기본 lot_v28_map.yaml), park_type (parallel), row (PAR),
-      slot (평가 정답 칸 이름, 비우면 줄의 첫 칸), lead_max, seed (비우면 흔들지 않음), jitter_xy, jitter_deg.
+      slot (평가 정답 칸 이름, 비우면 줄의 첫 칸), perp_search (직각 3b), lead_max, seed (비우면 흔들지
+      않음), jitter_xy, jitter_deg.
       PASS 인자 (parked, pick, entry_gear, rtf, viewer, lidar_model, drive_model,
       line_margin, ...) 는 준 것만 slot_parallel_sim 으로 넘김 (비우면 그 launch 기본값. 검증 조건 묶음 =
       tools/sim/cases/lot_par.sh)
@@ -43,6 +46,7 @@ from launch_ros.actions import Node  # 노드 실행
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_map import load_lot  # 지도
+from pinky_wall_parking_maneuver.lot_perp import perp_side, perp_slot  # 직각 칸 (3b)
 from pinky_wall_parking_maneuver.lot_sim_args import (
     jitter,  # 출발 흔들기
     par_case,  # 평행 줄 인자
@@ -54,6 +58,7 @@ OWN = [
     ('park_type', 'parallel'),
     ('row', 'PAR'),
     ('slot', ''),
+    ('perp_search', 'false'),
     ('lead_max', '0.49'),
     ('seed', ''),
     ('jitter_xy', '0.0'),
@@ -130,16 +135,44 @@ def setup(context):
                 'park_type': arg['park_type'],
                 'lead_max': float(arg['lead_max']),
                 'slot': arg['slot'],  # 줄 이름 (N) 은 ROS 파라미터 YAML 에서 bool
+                'perp_search': extra.get('search') == 'perp',
                 'laser_yaw_offset_deg': yaw_off,
                 'near_correction': near,
             }
         ],
     )
+    find = []
+    if (
+        extra.get('search') == 'perp'
+    ):  # 3b: 직각 칸 찾기 (cmd_vel 없음, 주행은 lot_drive)
+        row = lot.perp[arg['row']]
+        name = arg['slot'] or next(s for s in row.slots if s != '-')
+        _, _, _, depth, width = perp_slot(row, name)  # 표준 직각 칸 (그 줄 칸 크기)
+        find = [
+            Node(
+                package='pinky_wall_parking_maneuver',
+                executable='perp_search_node',
+                name='perp_search',
+                output='screen',
+                remappings=[('scan', scan)],
+                parameters=[
+                    {
+                        'use_sim_time': True,
+                        'slot_depth': depth,
+                        'slot_width': width,
+                        'slot_side': perp_side(row, name),
+                        'laser_yaw_offset_deg': yaw_off,
+                        'near_correction': near,
+                    }
+                ],
+            )
+        ]
     return [
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(path_sim), launch_arguments=sim.items()
         ),
         drive,
+        *find,
     ]
 
 
