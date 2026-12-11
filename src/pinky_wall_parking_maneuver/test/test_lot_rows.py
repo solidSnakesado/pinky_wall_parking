@@ -176,7 +176,7 @@ def test_sim_launch_adds_the_nodes_the_truth_kind_does_not_start():
         extra, _ = rows_case(LOT, arg, jit)
         assert extra.get('slot_kind') == kind
         assert float(extra['start_x']) == pytest.approx(LOT.start[0])  # 늘 입구 출발
-        nodes = more_nodes(LOT, arg, extra, jit, 0.0, False)
+        nodes = more_nodes(LOT, arg, extra, 0.0, False)
         names = [n for _, n, _, _ in nodes]
         assert names == ['perp_search_N', 'perp_search_P', *added]
         sides = {n: p['slot_side'] for _, n, _, p in nodes if 'slot_depth' in p}
@@ -185,6 +185,6 @@ def test_sim_launch_adds_the_nodes_the_truth_kind_does_not_start():
 
 def test_without_rows_the_sim_launch_is_as_before():
     arg = {**ARG, 'rows': '', 'row': 'P', 'slot': 'P3'}
-    nodes = more_nodes(LOT, arg, {'search': 'perp'}, (0.0, 0.0, 0.0), 0.0, False)
+    nodes = more_nodes(LOT, arg, {'search': 'perp'}, 0.0, False)
     assert [(n, r) for _, n, r, _ in nodes] == [('perp_search', [])]
-    assert more_nodes(LOT, arg, {'search': 'false'}, (0.0,) * 3, 0.0, False) == []
+    assert more_nodes(LOT, arg, {'search': 'false'}, 0.0, False) == []

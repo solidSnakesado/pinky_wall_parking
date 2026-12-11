@@ -98,7 +98,37 @@ def park_node(arg, kind, name, length, width, gear, yaw_off, near):
     return f'{name}_node', name, [], node_params(a, 0.0, 0.0, 0.0, yaw_off, near)
 
 
-def more_nodes(lot, arg, extra, jit, yaw_off, near):
+def par_nodes(lot, arg, name, yaw_off, near):
+    """Return the search and parking node specs of parallel row name (slot size and
+    search distance from the map).
+    """
+    p, _ = par_case(lot, {**arg, 'row': name, 'slot': ''}, (0.0, 0.0, 0.0))
+    size = (float(p['slot_length']), float(p['slot_width']))
+    search = {
+        'use_sim_time': True,
+        'slot_side': 1,
+        'laser_yaw_offset_deg': yaw_off,
+        'near_correction': near,
+        'slot_length': size[0],
+        'slot_width': size[1],
+        'pick': int(arg['pick'] or 0),
+        'max_dist': float(p['max_dist']),
+    }
+    gear = arg['entry_gear'] or dict(NODE_ARGS)['entry_gear']
+    return [
+        ('slot_search_node', 'slot_search', [], search),
+        park_node(arg, 'parallel', 'slot_parallel', *size, gear, yaw_off, near),
+    ]
+
+
+def perp_park(lot, arg, name, yaw_off, near):
+    """Return the perpendicular parking node spec (slot size of row name)."""
+    _, _, _, depth, width = perp_slot(lot.perp[name], first_slot(lot.perp[name]))
+    gear = str(GEARS[arg['park_type']])
+    return park_node(arg, 'perp', 'perp_park', depth, width, gear, yaw_off, near)
+
+
+def more_nodes(lot, arg, extra, yaw_off, near):
     """Return [(executable, node name, extra remappings, parameters), ...] to start
     besides slot_parallel_sim (see the file header).
     """
@@ -111,29 +141,7 @@ def more_nodes(lot, arg, extra, jit, yaw_off, near):
     par = [n for n in rows if n in lot.rows]
     out = [search_node(lot.perp[n], f'perp_search_{n}', yaw_off, near) for n in perp]
     if extra.get('park_node') == 'perp_park' and par:  # 정답 직각 -> 평행 쪽 추가
-        p, _ = par_case(lot, {**arg, 'row': par[0], 'slot': ''}, jit)
-        size = (float(p['slot_length']), float(p['slot_width']))
-        search = {
-            'use_sim_time': True,
-            'slot_side': 1,
-            'laser_yaw_offset_deg': yaw_off,
-            'near_correction': near,
-            'slot_length': size[0],
-            'slot_width': size[1],
-            'pick': int(arg['pick'] or 0),
-            'max_dist': float(p['max_dist']),
-        }
-        gear = arg['entry_gear'] or dict(NODE_ARGS)['entry_gear']
-        out += [
-            ('slot_search_node', 'slot_search', [], search),
-            park_node(arg, 'parallel', 'slot_parallel', *size, gear, yaw_off, near),
-        ]
+        out += par_nodes(lot, arg, par[0], yaw_off, near)
     elif extra.get('park_node') != 'perp_park' and perp:  # 정답 평행 -> 직각 주차 추가
-        _, _, _, depth, width = perp_slot(
-            lot.perp[perp[0]], first_slot(lot.perp[perp[0]])
-        )
-        gear = str(GEARS[arg['park_type']])
-        out.append(
-            park_node(arg, 'perp', 'perp_park', depth, width, gear, yaw_off, near)
-        )
+        out.append(perp_park(lot, arg, perp[0], yaw_off, near))
     return out

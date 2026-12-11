@@ -164,7 +164,7 @@ def setup(context):
             remappings=[('cmd_vel', mod.DRIVES[model]), ('scan', scan), *rename],
             parameters=[params],
         )
-        for exe, name, rename, params in more_nodes(lot, arg, extra, jit, yaw_off, near)
+        for exe, name, rename, params in more_nodes(lot, arg, extra, yaw_off, near)
     ]
     return [
         IncludeLaunchDescription(
