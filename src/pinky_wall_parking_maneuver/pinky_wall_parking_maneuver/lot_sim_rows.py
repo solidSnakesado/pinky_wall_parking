@@ -113,6 +113,8 @@ def par_nodes(lot, arg, name, yaw_off, near):
         'slot_width': size[1],
         'pick': int(arg['pick'] or 0),
         'max_dist': float(p['max_dist']),
+        # 탐색 확정 판단 (rule / policy = 학습 정책, search_learn): 준 것만
+        **{k: arg[k] for k in ('decider', 'policy_file') if arg.get(k)},
     }
     gear = arg['entry_gear'] or dict(NODE_ARGS)['entry_gear']
     return [

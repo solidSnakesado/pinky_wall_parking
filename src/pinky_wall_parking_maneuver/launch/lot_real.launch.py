@@ -16,8 +16,11 @@
       줄 선택 룰), park_type (직각 진입 front / rear, rows 에 직각 줄이 있을 때), entry_gear (평행
       진입), pick (1 = 진행 방향 첫 빈 칸, lot 시뮬 묶음과 같음), lead_max, style, keep_lines,
       tol_x, line_margin (평행 주차 값의 기본 = slot_parallel_real 과 같음)
+      decider (rule / policy = 학습 정책이 평행 칸 확정·계속·줄 끝을 고름), policy_file (정책 npz)
 실행: ros2 launch pinky_wall_parking_maneuver lot_real.launch.py
       ros2 launch pinky_wall_parking_maneuver lot_real.launch.py rows:=N,PAR,P
+      ros2 launch pinky_wall_parking_maneuver lot_real.launch.py decider:=policy \
+          policy_file:=$HOME/pinky_wall_parking/runs/learn/<정책>.npz
       ros2 service call /lot_drive/start std_srvs/srv/Trigger
 주의: 핑키에는 명령 끊김 정지가 없음 (무선이 끊기면 마지막 속도로 계속 감). 손으로 멈출 준비
 """
@@ -54,6 +57,8 @@ ARGS = [
     ('keep_lines', 'true'),
     ('tol_x', ''),
     ('line_margin', '0.006'),
+    ('decider', 'rule'),
+    ('policy_file', ''),
 ]  # 인자 (평행 주차 값의 기본 = slot_parallel_real)
 
 
