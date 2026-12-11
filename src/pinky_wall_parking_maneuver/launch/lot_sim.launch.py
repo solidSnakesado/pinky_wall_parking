@@ -13,6 +13,9 @@
      달리는 동안 칸 찾기
 - 출발: 지도 start (장면 start). seed 가 있으면 출발을 x, y 각 ±jitter_xy m, 방향 ±jitter_deg deg 안에서
   고르게 흔듦 (같은 seed = 같은 출발). 로봇 (lot_drive) 은 흔든 값을 모르고 지도 start 에 있다고 봄 = 손으로 놓는 실물과 같음
+  4. (rows:=N,PAR,P = 줄 선택 룰, lot_rows) 평행·직각 탐색과 주차 노드를 모두 띄움 (lot_sim_rows).
+     직각 줄에 빈 칸이 출발 때 라이다에 보이면 그 줄, 아니면 다음 줄, 다 차면 U 턴 뒤 줄 -> 출구.
+     park_type = 직각 진입 (front / rear), entry_gear = 평행 진입, slot = 평가 정답 칸
 인자: map (sim config 의 지도 파일 이름, 기본 lot_v28_map.yaml), park_type (parallel), row (PAR),
       slot (평가 정답 칸 이름, 비우면 줄의 첫 칸), perp_search (직각 3b), lead_max, seed (비우면 흔들지
       않음), jitter_xy, jitter_deg.
@@ -43,14 +46,18 @@ from launch.launch_description_sources import (
 )
 from launch.substitutions import LaunchConfiguration  # 인자 값 읽기
 from launch_ros.actions import Node  # 노드 실행
+from launch_ros.parameter_descriptions import ParameterValue  # 글자 파라미터 고정
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_map import load_lot  # 지도
-from pinky_wall_parking_maneuver.lot_perp import perp_side, perp_slot  # 직각 칸 (3b)
 from pinky_wall_parking_maneuver.lot_sim_args import (
     jitter,  # 출발 흔들기
     par_case,  # 평행 줄 인자
     perp_case,  # 직각 줄 인자 (3a)
+)
+from pinky_wall_parking_maneuver.lot_sim_rows import (
+    more_nodes,  # 3b 탐색, 줄 선택 룰 추가 노드
+    rows_case,  # 줄 선택 룰 인자
 )
 
 OWN = [
@@ -59,6 +66,7 @@ OWN = [
     ('row', 'PAR'),
     ('slot', ''),
     ('perp_search', 'false'),
+    ('rows', ''),
     ('lead_max', '0.49'),
     ('seed', ''),
     ('jitter_xy', '0.0'),
@@ -107,7 +115,7 @@ def setup(context):
     lot = load_lot(path)
     jit = jitter(arg)  # 출발 흔들기 (seed)
     case = perp_case if arg['row'] in lot.perp else par_case  # 직각 (3a) / 평행
-    extra, text = case(lot, arg, jit)
+    extra, text = (rows_case if arg['rows'].strip() else case)(lot, arg, jit)
     print(
         f'[lot_sim] map {arg["map"]} {text}, seed {arg["seed"] or "-"} start offset '
         f'({jit[0] * 1000:+.1f}, {jit[1] * 1000:+.1f}) mm {jit[2]:+.2f} deg'
@@ -136,37 +144,28 @@ def setup(context):
                 'lead_max': float(arg['lead_max']),
                 'slot': arg['slot'],  # 줄 이름 (N) 은 ROS 파라미터 YAML 에서 bool
                 'perp_search': extra.get('search') == 'perp',
+                # 줄 선택 룰 (준 때만. 글자로 고정: N 한 글자는 YAML 에서 bool)
+                **(
+                    {'rows': ParameterValue(arg['rows'], value_type=str)}
+                    if arg['rows']
+                    else {}
+                ),
                 'laser_yaw_offset_deg': yaw_off,
                 'near_correction': near,
             }
         ],
     )
-    find = []
-    if (
-        extra.get('search') == 'perp'
-    ):  # 3b: 직각 칸 찾기 (cmd_vel 없음, 주행은 lot_drive)
-        row = lot.perp[arg['row']]
-        name = arg['slot'] or next(s for s in row.slots if s != '-')
-        _, _, _, depth, width = perp_slot(row, name)  # 표준 직각 칸 (그 줄 칸 크기)
-        find = [
-            Node(
-                package='pinky_wall_parking_maneuver',
-                executable='perp_search_node',
-                name='perp_search',
-                output='screen',
-                remappings=[('scan', scan)],
-                parameters=[
-                    {
-                        'use_sim_time': True,
-                        'slot_depth': depth,
-                        'slot_width': width,
-                        'slot_side': perp_side(row, name),
-                        'laser_yaw_offset_deg': yaw_off,
-                        'near_correction': near,
-                    }
-                ],
-            )
-        ]
+    find = [  # 3b 탐색, 줄 선택 룰 (rows) 의 추가 탐색·주차 노드 (lot_sim_rows)
+        Node(
+            package='pinky_wall_parking_maneuver',
+            executable=exe,
+            name=name,
+            output='screen',
+            remappings=[('cmd_vel', mod.DRIVES[model]), ('scan', scan), *rename],
+            parameters=[params],
+        )
+        for exe, name, rename, params in more_nodes(lot, arg, extra, jit, yaw_off, near)
+    ]
     return [
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(path_sim), launch_arguments=sim.items()

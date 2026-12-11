@@ -42,7 +42,7 @@ OUT=${OUT:-runs/$SET}
 START_WAIT=5
 LIMIT_SIM=480                                            # 시뮬 시간 한도 (2 배속 = 벽시계 240 s, 이전과 같음)
 LIMIT=$(python3 -c "import math; print(math.ceil($LIMIT_SIM / $RTF))")
-SIM_PAT='ros2 launch|pinky_mujoco|slot_parallel|slot_search|lot_drive|static_transform_publisher'
+SIM_PAT='ros2 launch|pinky_mujoco|slot_parallel|slot_search|lot_drive|static_transform_publisher|parked_tf_node'
 
 mine() {                                                 # 이름 패턴 $1 인 프로세스 중 이 DOMAIN 것만 (pid 목록)
   local p
@@ -53,7 +53,7 @@ mine() {                                                 # 이름 패턴 $1 인 
 
 clean_tf() {                                             # 평가용 이웃 tf 지우기 (강제 종료 뒤 남는 것)
   local pids
-  pids=$(mine "static_transform_publisher.*parked_")
+  pids=$(mine "parked_tf_node")
   if [ -n "$pids" ]; then kill $pids 2> /dev/null; fi     # shellcheck disable=SC2086
   sleep 1
 }
