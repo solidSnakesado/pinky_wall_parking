@@ -6,7 +6,7 @@
          탐색 노드는 핑키 압축 영상 + 카메라 파일
       2. 줄 선택 룰 (rows N,PAR,P) 이면 직각 줄마다 탐색 노드 + 직각 주차 + 평행 쪽, 모두 실제 시계
       3. 길과 안 맞는 줄 순서, 직각 줄인데 park_type 이 틀리면 launch 시작 때 오류
-      4. decider / policy_file (학습 정책) 은 평행 탐색 노드에만 감
+      4. decider / policy_file (학습 정책), line_model (선 칸 고르기 모델) 은 평행 탐색 노드에만 감
 실행: python3 -m pytest src/pinky_wall_parking_maneuver/test/test_lot_real_args.py
 """
 
@@ -92,12 +92,12 @@ def test_bad_rows_fail_at_launch():
 
 
 def test_the_learned_decider_reaches_the_parallel_search_only():
-    arg = {**ARG, 'rows': 'N,PAR,P', 'decider': 'policy', 'policy_file': '/p.npz'}
+    learn = {'decider': 'policy', 'policy_file': '/p.npz', 'line_model': '/m.onnx'}
+    arg = {**ARG, 'rows': 'N,PAR,P', **learn}
     by = {name: p for _, name, p in real_nodes(LOT, arg, CAM, YAW)[0]}
-    assert (by['slot_search']['decider'], by['slot_search']['policy_file']) == (
-        'policy',
-        '/p.npz',
-    )
+    assert {k: by['slot_search'][k] for k in learn} == learn
     assert all('decider' not in p for n, p in by.items() if n != 'slot_search')
-    rule = real_nodes(LOT, {**ARG, 'decider': 'rule', 'policy_file': ''}, CAM, YAW)
-    assert rule[0][0][2]['decider'] == 'rule' and 'policy_file' not in rule[0][0][2]
+    assert all('line_model' not in p for n, p in by.items() if n != 'slot_search')
+    off = {'decider': 'rule', 'policy_file': '', 'line_model': ''}
+    rule = real_nodes(LOT, {**ARG, **off}, CAM, YAW)[0][0][2]
+    assert rule['decider'] == 'rule' and not {'policy_file', 'line_model'} & set(rule)

@@ -150,7 +150,8 @@ class SlotSearchNode(SearchInputs, SearchReport, Node):
         )  # 새 탐색 (출발 = 지금 odom)
         self.get_logger().info(
             f'lines seen up to {self.core.map.lp.far:.3f} m ahead, '
-            f'slot dividers only from within {self.core.map.sure:.3f} m'
+            f'slot dividers only from within {self.core.map.sure:.3f} m, '
+            f'line pick {self.p["line_model"] or "rule"}'
         )
         self.set_phase('CRUISE')
         response.success, response.message = True, 'started'

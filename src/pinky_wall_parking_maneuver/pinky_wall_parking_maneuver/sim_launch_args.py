@@ -60,6 +60,7 @@ NODE_ARGS = [
     ('cand_noise_seed', '-1'),  # >= 0 = 칸 후보 실물 잡음 (cand_noise, 학습 비교용)
     ('decider', 'rule'),  # 탐색 확정 판단: rule / policy (학습 정책, search_learn)
     ('policy_file', ''),  # decider policy 의 정책 npz
+    ('line_model', ''),  # 선 칸 고르기 모델 onnx (비우면 룰, vision line_model)
 ]  # 노드 / 장면 인자
 
 

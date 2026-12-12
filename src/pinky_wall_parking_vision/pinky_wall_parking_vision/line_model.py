@@ -5,7 +5,8 @@
 역할: 위에서 본 바닥 그림 (top_input.top_gray) 을 모델 입력 (회색 0~1 + 가려짐, 크기를 배수로 채움) 으로 만들고
       (to_input: 학습 도구 tools/learn/slot 도 같은 함수를 씀), ONNX 모델을 OpenCV 로 돌려 선 칸 마스크를 낸다
       (LineModel: line_top 과 같은 인자·같은 출력이라 LineMap(extract=...) 에 그대로 끼움). 선 판정 기준값과
-      크기 배수는 모델 옆의 json (tools/learn/slot/seg_eval.py 가 씀) 에서 읽는다. ROS 미사용.
+      크기 배수·입력 격자 크기는 모델 옆의 json (tools/learn/slot/seg_eval.py 가 씀) 에서 읽는다
+      (격자가 다른 카메라 = 시뮬은 잘라 / 채워 맞춤). ROS 미사용.
 실행: 라이브러리 (search_core 가 파라미터 line_model 이 있을 때 만듦, tools/learn/slot 에서 호출)
 """
 
@@ -38,8 +39,16 @@ def to_input(gray, hidden, mult):
     return x.astype(np.float32)
 
 
+def fit(a, shape, value):
+    """Return the last two axes of a cut or padded (bottom / right, value) to shape."""
+    a = a[..., : shape[0], : shape[1]]
+    h, w = a.shape[-2:]
+    pad = [(0, 0)] * (a.ndim - 2) + [(0, shape[0] - h), (0, shape[1] - w)]
+    return np.pad(a, pad, constant_values=value)
+
+
 def side_file(path):
-    """Return the path of the json beside the model file (thr, mult)."""
+    """Return the path of the json beside the model file (thr, mult, shape)."""
     return os.path.splitext(path)[0] + '.json'
 
 
@@ -51,6 +60,7 @@ class LineModel:
         with open(side_file(path)) as f:
             side = json.load(f)
         self.mult = int(side['mult'])
+        self.shape = side.get('shape')  # 모델 입력 격자 (행, 열), 없으면 배수로 채움
         self.cut = math.log(side['thr'] / (1.0 - side['thr']))  # 확률 기준값 -> 점수
 
     def __call__(self, rgb, occ, cam, lp, xp=None):
@@ -59,6 +69,9 @@ class LineModel:
         """
         gray, seen, cars = top_gray(cam.rectify(rgb), occ, cam, lp)
         hidden = cars | ~seen
+        h, w = gray.shape
+        if self.shape:  # 격자가 모델보다 크면 먼 쪽을 잘라 안 보임으로 (시뮬 카메라)
+            gray, hidden = fit(gray, self.shape, 0), fit(hidden, self.shape, True)
         self.net.setInput(to_input(gray, hidden, self.mult)[None])
-        score = np.squeeze(self.net.forward())[: gray.shape[0], : gray.shape[1]]
-        return ((score >= self.cut) & ~hidden).astype(np.uint8) * 255
+        score = fit(np.squeeze(self.net.forward()), (h, w), -np.inf)
+        return ((score >= self.cut) & ~fit(hidden, (h, w), True)).astype(np.uint8) * 255

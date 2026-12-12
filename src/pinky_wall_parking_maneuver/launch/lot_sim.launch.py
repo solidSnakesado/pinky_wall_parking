@@ -16,7 +16,7 @@
 인자: map (기본 lot_v28_map.yaml), park_type, row (PAR), slot (평가 정답 칸, 비우면 줄의 첫 칸),
       lead_max, seed, jitter_xy, jitter_deg, perp_search (true = 직각 칸 카메라 탐색 3b),
       rows, cand_noise (true = 칸 후보 실물 잡음, 난수 = crc32(조건 + seed), lot_par_noisy.sh).
-      PASS 인자 (decider, policy_file, parked, pick, entry_gear, rtf, ...) 는 준 것만
+      PASS 인자 (decider, policy_file, line_model, parked, pick, entry_gear, ...) 는 준 것만
       slot_parallel_sim 으로 넘김 (비우면 그 launch 기본값. 조건 묶음 = tools/sim/cases/lot_par.sh)
 실행: ros2 launch pinky_wall_parking_maneuver lot_sim.launch.py parked:=1,2 pick:=1 \
           slot:=A entry_gear:=1 lidar_model:=real_c1 drive_model:=real_pinky1 \
@@ -72,6 +72,7 @@ OWN = [
 PASS = [
     'decider',
     'policy_file',
+    'line_model',
     'parked',
     'pick',
     'entry_gear',

@@ -5,7 +5,7 @@
       실물 주행 (config real.eval_days) 의 칸 단위 점수를 룰과 나란히 낸다. 실물 "선" 정답은 룰이 본 선이라
       실물 재현율은 룰에 유리함 -> 실물은 "선 없는 곳의 가짜 선 칸 (장당)" 과 룰과 같은 비율을 본다. 계산
       시간은 model.onnx 를 cv2.dnn (CPU, 메인 PC 와 같은 방식) 으로 잰다.
-출력: 화면 표 + <out>/eval_<날짜시각>.md + 모델 옆 model.json (기준값 thr, 크기 배수 mult)
+출력: 화면 표 + <out>/eval_<날짜시각>.md + 모델 옆 model.json (기준값 thr, 크기 배수 mult, 입력 격자 shape)
 실행: python3 tools/learn/slot/seg_eval.py TAG [TAG ...]
 """
 
@@ -140,12 +140,12 @@ def main(tags):
             both, either = np.sum(pr & real['rule']), np.sum(pr | real['rule'])
             agree = f'{both / max(either, 1):.3f}'
         h, w = sim['gray'].shape[1:]
-        onnx = os.path.join(out, 'model.onnx')
+        onnx, shape = os.path.join(out, 'model.onnx'), (h + -h % mult, w + -w % mult)
         with open(side_file(onnx), 'w') as f:  # 실행 (vision line_model) 이 읽는 값
-            json.dump({'thr': float(thr), 'mult': mult}, f)
+            json.dump({'thr': float(thr), 'mult': mult, 'shape': shape}, f)
         ms = onnx_ms(
             onnx,
-            (2, h + -h % mult, w + -w % mult),
+            (2, *shape),
             ec['time_runs'],
         )
         rows.append(

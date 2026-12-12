@@ -50,3 +50,25 @@ def test_line_model_matches_rule_shape_and_stacks(tmp_path):
     lm = sd.LineMap.with_camera(cam_path, sd.DEFAULTS['confirm_tol'], extract=model)
     os.unlink(cam_path)
     assert len(lm.add(rgb, (0.0, 0.0, 0.0))) == 3  # 모델을 끼운 채 지도에 쌓임
+
+
+def test_line_model_fits_a_larger_grid(tmp_path):
+    pytest.importorskip('onnx')
+    import seg_train
+
+    mult, cam = sm.multiple(WIDTHS), sd.cameras()
+    lm = sd.LineMap.with_camera(cam[1], sd.DEFAULTS['confirm_tol'])
+    os.unlink(cam[1])
+    rgb = np.full((480, 640, 3), 200, np.uint8)  # 밝은 바닥 한 장
+    h, w = lc.frame_input(lm, rgb, [])[1].shape
+    shape = (
+        h + -h % mult,
+        w - w % mult - mult,
+    )  # 모델이 먼 쪽 열을 덜 봄 (실물 카메라)
+    path = str(tmp_path / 'm.onnx')
+    seg_train.export(sm.SegNet(WIDTHS), path, (2, *shape), 13)
+    with open(sd.side_file(path), 'w') as f:
+        json.dump({'thr': 1e-6, 'mult': mult, 'shape': shape}, f)  # 거의 모두 선
+    occ = np.zeros(rgb.shape[:2], np.uint8)
+    mask = sd.LineModel(path)(rgb, occ, lm.cam, lm.lp)
+    assert mask.shape == (h, w) and not np.any(mask[:, shape[1] :])

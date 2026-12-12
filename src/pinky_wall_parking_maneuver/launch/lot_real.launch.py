@@ -16,7 +16,8 @@
       줄 선택 룰), park_type (직각 진입 front / rear, rows 에 직각 줄이 있을 때), entry_gear (평행
       진입), pick (1 = 진행 방향 첫 빈 칸, lot 시뮬 묶음과 같음), lead_max, style, keep_lines,
       tol_x, line_margin (평행 주차 값의 기본 = slot_parallel_real 과 같음)
-      decider (rule / policy = 학습 정책이 평행 칸 확정·계속·줄 끝을 고름), policy_file (정책 npz)
+      decider (rule / policy = 학습 정책이 평행 칸 확정·계속·줄 끝을 고름), policy_file (정책 npz),
+      line_model (선 칸 고르기 모델 onnx, 비우면 룰)
 실행: ros2 launch pinky_wall_parking_maneuver lot_real.launch.py
       ros2 launch pinky_wall_parking_maneuver lot_real.launch.py rows:=N,PAR,P
       ros2 launch pinky_wall_parking_maneuver lot_real.launch.py decider:=policy \
@@ -59,6 +60,7 @@ ARGS = [
     ('line_margin', '0.006'),
     ('decider', 'rule'),
     ('policy_file', ''),
+    ('line_model', ''),
 ]  # 인자 (평행 주차 값의 기본 = slot_parallel_real)
 
 

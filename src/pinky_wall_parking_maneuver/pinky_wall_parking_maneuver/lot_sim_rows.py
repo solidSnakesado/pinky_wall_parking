@@ -31,6 +31,8 @@ from pinky_wall_parking_maneuver.sim_launch_args import (
     node_params,  # 주차 노드 파라미터
 )
 
+LEARN = ('decider', 'policy_file', 'line_model')  # 평행 탐색 노드에만 가는 학습 인자
+
 
 def split(text):
     """Return the row names of the rows argument (comma separated)."""
@@ -113,8 +115,8 @@ def par_nodes(lot, arg, name, yaw_off, near):
         'slot_width': size[1],
         'pick': int(arg['pick'] or 0),
         'max_dist': float(p['max_dist']),
-        # 탐색 확정 판단 (rule / policy = 학습 정책, search_learn): 준 것만
-        **{k: arg[k] for k in ('decider', 'policy_file') if arg.get(k)},
+        # 탐색 확정 판단 (decider, policy_file), 선 칸 고르기 모델 (line_model): 준 것만
+        **{k: arg[k] for k in LEARN if arg.get(k)},
     }
     gear = arg['entry_gear'] or dict(NODE_ARGS)['entry_gear']
     return [

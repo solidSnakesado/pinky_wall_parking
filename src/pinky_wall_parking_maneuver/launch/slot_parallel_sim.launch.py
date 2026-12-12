@@ -120,6 +120,7 @@ def setup(context):
                         'cand_noise_seed': int(arg['cand_noise_seed']),
                         'decider': arg['decider'],
                         'policy_file': arg['policy_file'],
+                        'line_model': arg['line_model'],
                         **(
                             {'max_dist': float(arg['max_dist'])}
                             if arg['max_dist']
