@@ -27,6 +27,7 @@ import math  # 거리, 각도
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 평균
 from pinky_wall_parking_vision.line_map import LineMap  # 칸 선 지도
+from pinky_wall_parking_vision.line_model import LineModel  # 학습 선 모델
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.divider_memory import (
@@ -62,9 +63,10 @@ class SearchCore(SearchConfirm, SearchLearn):
         self.scans = 0
         self.end = None
         self.last = {}
-        self.map = LineMap.with_camera(
-            p['camera_file'], p['confirm_tol']
-        )  # 한 줄·잰 오차 <= confirm_tol 기준
+        model = p.get('line_model')  # 비우면 룰 선 뽑기, 주면 학습 모델
+        self.map = LineMap.with_camera(  # 한 줄·잰 오차 <= confirm_tol 기준
+            p['camera_file'], p['confirm_tol'], extract=model and LineModel(model)
+        )
         self.keep = LaneKeep(
             p['cruise_v'],
             p['k_yaw'],
