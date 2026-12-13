@@ -11,7 +11,8 @@
       image : LineMap.add (영상, 자세, 라이다가 본 물체 칸과 그 뒤 가림) -> 지도 선 -> LaneRef (차선보다
               로봇 쪽 조각 = 바닥 반사 뺌, 기준 확인) -> 차선을 못 본 채 lane_lost 넘게 가면 end -> LaneKeep (선
               기준 주행) -> DividerMemory (size_free) -> fuse -> check -> 줄
-              끝 (차선 기준이 정해진 뒤, row_end_frames 장 연속이면 end)
+              끝 (차선 기준이 정해진 뒤, row_end_frames 장 연속이면 end. 그 장에 확정용 후보가 쌓이는 중이면
+              confirm_k 장까지 미룸 = confirm_run.Hold)
               fuse 의 나눔 선 = 카메라가 믿을 거리 안에서 본 선 (LineMap.lines(sure=True)): 먼 선만 보고는 칸을
               정하지 않고 더 다가감
       check : slot_side 쪽 후보만. 첫 후보 (pick n >= 1 이면 진행 방향 n 번째 빈 칸) 가 need 출처이고 최근
@@ -25,6 +26,8 @@
 import numpy as np  # 평균
 from pinky_wall_parking_vision.line_map import LineMap  # 칸 선 지도
 from pinky_wall_parking_vision.line_model import LineModel  # 학습 선 모델
+
+from pinky_wall_parking_maneuver.confirm_run import Hold  # 확정 중 줄 끝 미루기
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.divider_memory import (
@@ -75,6 +78,7 @@ class SearchCore(SearchConfirm, SearchLearn):
         )  # 본 나눔 선·폭 (새 탐색)
         self.lane = LaneRef(fp)  # 차선 기준 (새 탐색)
         self.streak = Streak(p['row_end_frames'])  # 줄 끝 연속 장 수 (새 탐색)
+        self.hold = Hold(p['confirm_k'])  # 확정 중이면 줄 끝 미룸 (새 탐색)
         self.learn_init(p)  # 칸 후보 잡음, 학습 정책 (기본 둘 다 꺼짐)
         self.dbg_t, self.log = -1e9, []  # 진단 로그 시각, 이 장의 로그
         # 이 장의 중간 결과 (그림·기록용)
@@ -161,8 +165,14 @@ class SearchCore(SearchConfirm, SearchLearn):
         ref = (
             getattr(lines, 'lane_ref', None) is not None
         )  # 차선 기준이 정해진 뒤에만 줄 끝
-        self.end = self.streak.update(
+        end = self.streak.update(
             row_end(lines, odom, self.fp, self.map) if ref else None
-        ) or (self.noise and self.noise.false_end(odom))
+        )
+        pending = (
+            not done and self.last.get('spread') is not None
+        )  # 확정용 후보 쌓는 중
+        self.end = self.hold.update(end, pending) or (
+            self.noise and self.noise.false_end(odom)
+        )
         self.row_done = self.end is not None  # 빈 칸 없이 줄 끝 (탐색 END)
         return self.decide(done, cands, odom)  # 학습 정책이면 그 판단

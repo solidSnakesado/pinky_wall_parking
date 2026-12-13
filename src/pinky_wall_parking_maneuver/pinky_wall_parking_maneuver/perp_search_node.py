@@ -11,7 +11,8 @@
 - 발행 : perp_search/state (String), perp_search/debug (String JSON: 영상마다 후보 수·고른 칸,
   DONE 이면 goal = 학습 데이터), perp_park/goal_size, goal_occ, goal (slot_goal)
 - 서비스: perp_search/start (Trigger, 탐색 출발 = 받은 기준 자세, 없으면 지금 odom·지금 방향),
-  perp_search/stop (Trigger, 줄 끝: 탐색을 END 로 끝냄. 안 끝내면 다른 차로에서 뒤늦게 확정함, 12-11)
+  perp_search/stop (Trigger, 줄 끝: 탐색을 END 로 끝냄. 칸을 확정하는 중이면 마저 보고
+    DONE / END (confirm_run.Hold). 탐색 중이 아니면 실패로 답함)
 - 파라미터: image_topic, compressed, image_period, min_scans, laser_yaw_offset_deg,
   near_correction, slot_depth, slot_width (표준 직각 칸), slot_side (+1 진행 오른쪽 /
   -1 왼쪽), confirm_k, confirm_tol, camera_file
@@ -114,9 +115,10 @@ class PerpSearchNode(SearchInputs, Node):
         self.frame = tuple(float(v) for v in json.loads(msg.data))
 
     def on_stop(self, request, response):
-        if self.phase == 'CRUISE':
-            self.fail('stopped: row end on the map', 'END')
-        response.success, response.message = True, self.phase
+        live = self.phase in ('CRUISE', 'STOP', 'DONE')  # 탐색 중이거나 이미 확정
+        if self.phase == 'CRUISE' and self.core.stop('stopped: row end on the map'):
+            self.fail(self.core.end, 'END')  # 확정 중이면 다음 영상들이 정함 (on_timer)
+        response.success, response.message = live, self.phase  # 아니면 답할 기록 없음
         return response
 
     def fail(self, reason, phase='FAIL'):
@@ -127,6 +129,8 @@ class PerpSearchNode(SearchInputs, Node):
     def on_timer(self):
         if self.phase == 'STOP':  # 확정 = 넘기기 (멈춤 대기는 perp_park settle)
             self.handoff()
+        elif self.phase == 'CRUISE' and self.core.end:  # 미뤘던 줄 끝
+            self.fail(self.core.end, 'END')
 
     def set_phase(self, phase, **extra):
         self.phase = phase

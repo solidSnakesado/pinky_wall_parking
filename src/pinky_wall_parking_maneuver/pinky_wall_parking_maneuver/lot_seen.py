@@ -87,6 +87,7 @@ class LotSeen:
             rest = forward(self.to_odom(self.join), self.to_odom(self.line[1]), slow)
             gears = gears + rest if gears and rest else None
             self.frames.append((self.search_node, self.to_odom(self.join)))
+        self.asked = False  # 새 줄 탐색
         if gears:
             self.calls.append(f'{self.search_node}/start')
         self.drive(

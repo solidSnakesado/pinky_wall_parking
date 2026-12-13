@@ -31,7 +31,7 @@ def drive(see):
     real = compose(d.start, (0.0182, 0.0179, math.radians(-2.66)))  # 실제 놓인 자리
     d.begin(ODOM0, 0.0)
     odom, t, beside = ODOM0, 0.0, None
-    while d.state == 'PERP_SEARCH' and t < 200.0:
+    while not d.asked and t < 200.0:  # 길 끝 (탐색 노드에 알림) 까지
         true = compose(real, relative(ODOM0, odom))  # 지도 좌표 실제 자세
         if see and true[0] > 0.6 and round(t / DT) % 4 == 0:  # 영상 0.2 s 마다
             ent = compose(ODOM0, relative(real, (true[0], MOUTH, 0.0)))  # odom 좌표
@@ -53,4 +53,6 @@ def test_odom_alone_drifts_toward_the_slots():
 def test_entrance_line_brings_the_drive_back():
     beside, d = drive(see=True)
     assert abs((beside - MOUTH) - d.offset) < 0.005  # 입구에서 차선 유지 거리
+    assert d.calls[-1] == 'perp_search/stop'  # 길 끝까지 감 (답을 기다림)
+    d.on_search({'event': 'END', 'end': 'stopped'})
     assert d.state == 'EXITED'  # 줄 끝 (출구 차로) 에서 끝남

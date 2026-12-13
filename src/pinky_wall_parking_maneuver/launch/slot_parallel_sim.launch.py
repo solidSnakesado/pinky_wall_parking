@@ -127,6 +127,11 @@ def setup(context):
                             else {}
                         ),
                         **(
+                            {'approach_deg': float(arg['approach_deg'])}
+                            if arg['approach_deg']
+                            else {}
+                        ),
+                        **(
                             {'cruise_v': float(arg['cruise_v'])}
                             if arg['cruise_v']
                             else {}

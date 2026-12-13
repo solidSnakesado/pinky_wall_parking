@@ -10,7 +10,8 @@
       에서 멈춤.
       직각 (park_type front / rear, 3a) = IDLE -> PERP_PARK (perp_park 이 지도 정답 칸에 주차) ->
       PARKED. 3b (search) = IDLE -> PERP_SEARCH (줄 앞 차로를 탐색 속도로 지도 길 주행, perp_search 가
-      칸 확정) -> PERP_PARK -> PARKED. 끝까지 없으면 출구 차로면 EXITED, 아니면 UTURN -> TO_EXIT.
+      칸 확정) -> PERP_PARK -> PARKED. 길 끝에서는 탐색 노드에 알리고 서서 답을 기다림 (확정 중이던 칸은
+      마저 봄): END 면 출구 차로는 EXITED, 아니면 UTURN -> TO_EXIT.
       어디서든 자식 노드 실패 = FAIL. 지도 길 (ENTER, UTURN, TO_EXIT) 은 이 노드가 달리고, 앞에 물체가
       있다고 노드가 알리면 (blocked) 멈췄다가 비켜지면 다시 감
 방법: docs/lot_drive.md, 길 계산은 lot_route.
@@ -99,9 +100,10 @@ class LotDrive(LotBase):
         if self.state == 'ENTER':
             self.calls.append('slot_search/start')  # 노드가 서비스 호출
             self.go('PAR_SEARCH', 'search_start')
-        elif self.state == 'PERP_SEARCH':  # 줄 끝까지 빈 칸 없음 (탐색 노드도 멈춤)
-            self.calls.append(f'{self.search_node}/stop')
-            self.after_row('search end: no free slot confirmed', odom)
+        elif self.state == 'PERP_SEARCH':  # 길 끝: 탐색 노드에 알리고 서서 답을 기다림
+            if not self.asked:  # 확정 중이면 마저 보고 DONE, 아니면 END (on_search)
+                self.asked = True
+                self.calls.append(f'{self.search_node}/stop')
         elif self.route:  # 다음 U 턴 화살표
             self.next_leg(odom)
         elif self.state == 'UTURN':
@@ -136,9 +138,9 @@ class LotDrive(LotBase):
     def on_search(self, rec, odom=None, row=None):
         """slot_search/debug or perp_search/debug record (dict; row = the row of the
         perp_search node, None = not told): DONE -> PAR_PARK / PERP_PARK, END (no free
-        slot) -> UTURN (PAR_FULL if the map has no way out), FAIL -> FAIL. A DONE of
-        this row just after its end (already on the way out) still parks: the parking
-        node has the slot and starts by itself.
+        slot) -> UTURN (PAR_FULL if the map has no way out), FAIL -> FAIL. The search
+        node alone ends a row (parallel: the lane line ends, perpendicular: told at
+        the end of the map road), after any slot it was confirming (confirm_run.Hold).
         """
         if row not in (None, self.row):  # 다른 줄 탐색 노드의 기록
             return
@@ -146,11 +148,10 @@ class LotDrive(LotBase):
             self.keep_entrance(rec['entrance'], odom)  # 본 칸 입구 선으로 바로잡기
         if self.state == 'PAR_SEARCH':
             self.see_lane(rec, odom)  # 차선 쪽 선 기억 (끝나면 지도 자세 맞춤)
-        late = self.search and self.state in ('PERP_FULL', 'UTURN')  # 줄 끝 직후 확정
-        if rec.get('event') == 'DONE' and (late or self.state in SEARCHES):
+        if rec.get('event') == 'DONE' and self.state in SEARCHES:
             self.route = []
             return self.go(
-                SEARCHES.get(self.state, 'PERP_PARK'),
+                SEARCHES[self.state],
                 'slot_found',
                 goal=rec.get('goal'),
                 decision={

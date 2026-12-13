@@ -16,7 +16,7 @@
       - 표준 칸 크기 기본값 = 실물 판 (안쪽 230 x 120 + 선 폭 10) 의 선 가운데 간격: 나눔 선 하나로 채운 칸 중심이 맞음
       - sure (믿을 거리 안에서 본 선) 를 넘기면 나눔 선·연석 선은 그 선만: 멀리서만 봐 20 mm 어긋난 먼 쪽 나눔 선,
         10 mm 가깝게 잰 연석 선은 안 쓰고 가까이서 본 나눔 선 + 표준 길이·표준 폭으로 칸 중심 1 mm 안.
-        sure 에 연석 선이 있으면 그 폭 (cam). sure 에 나눔 선이 없으면 카메라 앞뒤 경계인 후보 없음
+        sure 에 연석 선이 있어도 폭은 표준 (잰 값은 src 기록). sure 에 나눔 선이 없으면 카메라 앞뒤 경계인 후보 없음
       - pick_along: 세 칸이 모두 비면 차선 방향 순서로 1·2·3 번째 = 앞·가운데·뒤 칸, 4 번째는 없음.
         앞 칸에 물체가 있으면 1 번째 = 가운데 칸
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
@@ -51,7 +51,8 @@ def test_two_dividers():
     d, a = err(f)
     assert d < 0.001 and a < 0.1 and f.side == 1
     assert abs(f.length - 0.23) < 1e-6 and abs(f.width - 0.12) < 1e-6
-    assert (f.src['near'], f.src['far'], f.src['curb']) == ('cam', 'cam', 'cam')
+    src = (f.src['near'], f.src['far'], f.src['curb'])
+    assert src == ('cam', 'cam', 'std (cam 0.1200)')  # 폭은 표준, 잰 값은 기록
 
 
 def test_dividers_and_curb_come_from_sure_lines_only():
@@ -68,7 +69,8 @@ def test_dividers_and_curb_come_from_sure_lines_only():
     assert err(f)[0] < 0.001 and src == ('cam', 'std', 'std')
     assert abs(f.width - FP.width) < 1e-6
     g = fuse(lines, robot, FP, occ=occ, sure=[LANE, CURB, div(0.485)])[0]
-    assert g.src['curb'] == 'cam' and err(g)[0] < 0.001  # 가까이서 본 연석 선
+    # 가까이서 본 연석 선도 폭에는 안 씀 (기록만)
+    assert g.src['curb'] == 'std (cam 0.1200)' and err(g)[0] < 0.001
     none = fuse(lines, robot, FP, occ=occ, sure=[LANE])  # 가까이서 본 나눔 선 없음
     assert none == []
 

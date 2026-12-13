@@ -78,13 +78,10 @@ def fuse(lines, robot, fp=None, diag=None, occ=None, mem=None, sure=None):
         else:
             why(diag, 'no curb line', par=len(par), **info)
             return []
-    else:
+    else:  # 표준 크기: 칸 폭은 늘 표준값, 잰 연석 선은 기록만 (12-13 실물 서브)
         curb = [t for t in par_w if abs(t - fp.width) < fp.tol_w]
-        width, curb_src = (
-            (min(curb, key=lambda t: abs(t - fp.width)), 'cam')
-            if curb
-            else (fp.width, 'std')
-        )
+        seen = min(curb, key=lambda t: abs(t - fp.width)) if curb else None
+        width, curb_src = fp.width, 'std' if seen is None else f'std (cam {seen:.4f})'
     # 칸 띠에 걸친 나눔 선
     divs = sorted(s for s, ta, tb in per if tb > 0.0 and ta < width)
     if fp.size_free and mem is not None:  # + 지도에서 사라진 본 나눔 선
@@ -146,7 +143,7 @@ def fuse(lines, robot, fp=None, diag=None, occ=None, mem=None, sure=None):
             float(q[0]),
             float(q[1]),
             math.atan2(e[1], e[0]),
-            s1 - s0,
+            s1 - s0 if fp.size_free else fp.length,  # 표준 크기: 길이도 표준값
             width,
             side,
             {'lane': 'cam', 'curb': curb_src, 'near': near, 'far': far, 'check': check},

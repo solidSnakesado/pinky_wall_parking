@@ -79,6 +79,7 @@ def par_case(lot, arg, jit):
         'search': 'true',
         'slot_open_ends': str(bits_of(open_ends(row, name))),
         'max_dist': f'{search_span(row, yaw, float(arg["lead_max"])):.4f}',
+        'approach_deg': '0.0',  # 지도 길 (ENTER) 이 이미 차선 옆에 세움 -> 탐색은 안 기움
         **start_args(lot.start, jit),
     }
     return args, (

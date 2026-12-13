@@ -115,6 +115,7 @@ def par_nodes(lot, arg, name, yaw_off, near):
         'slot_width': size[1],
         'pick': int(arg['pick'] or 0),
         'max_dist': float(p['max_dist']),
+        'approach_deg': float(p['approach_deg']),  # 0 = 지도 길 뒤에는 안 기움
         # 탐색 확정 판단 (decider, policy_file), 선 칸 고르기 모델 (line_model): 준 것만
         **{k: arg[k] for k in LEARN if arg.get(k)},
     }

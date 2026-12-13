@@ -61,6 +61,7 @@ NODE_ARGS = [
     ('decider', 'rule'),  # 탐색 확정 판단: rule / policy (학습 정책, search_learn)
     ('policy_file', ''),  # decider policy 의 정책 npz
     ('line_model', ''),  # 선 칸 고르기 모델 onnx (비우면 룰, vision line_model)
+    ('approach_deg', ''),  # 탐색: 선 전 칸 쪽 기울기 (비우면 노드 기본, lot = 0)
 ]  # 노드 / 장면 인자
 
 

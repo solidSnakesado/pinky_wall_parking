@@ -106,7 +106,11 @@ def test_perp_search_finds_then_parks(lot):
 def test_full_row_after_search(lot, row, last):
     d = LotDrive(lot, 'front', 0.49, row=row, search=True)
     d.begin(ODOM0, 0.0)
-    poses, _, odom = run(d, ODOM0, d.start, ('PERP_SEARCH',), t_max=200.0)
+    poses, _, odom = run(
+        d, ODOM0, d.start, ('PERP_SEARCH',), 0.0, 200.0, lambda d: d.asked
+    )
+    assert d.state == 'PERP_SEARCH' and d.calls[-1] == 'perp_search/stop'  # 길 끝
+    d.on_search({'event': 'END', 'end': 'stopped'}, odom)  # 탐색 노드: 빈 칸 없음
     assert d.state == last
     end = d.line[1]
     assert math.hypot(poses[-1][0] - end[0], poses[-1][1] - end[1]) < 0.01

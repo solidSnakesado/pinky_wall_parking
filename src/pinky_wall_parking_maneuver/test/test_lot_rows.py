@@ -16,7 +16,7 @@ import math  # 각도
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 가짜 스캔
 import pytest  # 오류 확인
-from lot_drive_helpers import MAP, ODOM0, run  # 지도, odom 원점, 주행
+from lot_drive_helpers import MAP, ODOM0, asked, run  # 지도, odom 원점, 주행
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_drive import LotDrive  # 시험 대상
@@ -129,20 +129,12 @@ def test_no_free_slot_goes_parallel_then_u_turn_onto_the_next_row():
     first = min(float(q[0]) for q in LOT.perp['P'].divs[0])
     assert d.join[0] < first - d.offset  # 첫 칸 앞에서 선에 올라섬
     assert not d.joined(odom)  # 아직 도는 중: 입구 선 따라가기는 올라선 뒤
-    run(d, odom, d.start, ('PERP_SEARCH',), t_max=400.0)
+    _, _, odom = run(d, odom, d.start, ('PERP_SEARCH',), 0.0, 400.0, asked)
+    assert d.calls[-1] == 'perp_search_P/stop'  # 길 끝: 탐색 노드에 알림
+    assert d.state == 'PERP_SEARCH' and d.step(odom, 0.0) == (0.0, 0.0)  # 서서 기다림
+    assert d.calls.count('perp_search_P/stop') == 1  # 한 번만 알림
+    d.on_search({'event': 'END', 'end': 'stopped'}, odom, 'P')  # 탐색 노드: 빈 칸 없음
     assert d.state == 'EXITED'  # P 줄도 다 참 -> 출구
-    assert d.calls[-1] == 'perp_search_P/stop'  # 줄 끝: 탐색 노드도 멈춤
-
-
-def test_a_late_confirm_parks_and_other_rows_are_ignored():
-    d = LotDrive(LOT, 'front', 0.49, rows=ROWS)
-    d.begin(ODOM0, 0.0, lambda name: ['N1'])
-    _, _, odom = run(d, ODOM0, d.start, ('PERP_SEARCH',), t_max=400.0)
-    assert d.state == 'UTURN' and 'perp_search_N/stop' in d.calls  # N 줄 끝
-    d.on_search({'event': 'DONE'}, odom, 'P')  # 다른 줄 노드의 기록
-    assert d.state == 'UTURN'
-    d.on_search({'event': 'DONE'}, odom, 'N')  # 줄 끝 직후 N 노드가 확정
-    assert d.state == 'PERP_PARK' and d.step(odom, 0.0) is None  # U 턴 그만, 주차
 
 
 def test_rows_on_the_far_lane_only_start_with_the_u_turn():

@@ -54,6 +54,7 @@ def test_without_rows_only_the_parallel_row_runs_with_map_values():
     )
     assert (search['compressed'], search['image_topic']) == (True, IMAGE_TOPIC)
     assert search['camera_file'] == CAM and 'camera_file' not in park
+    assert search['approach_deg'] == 0.0  # 지도 길이 차선 옆에 세움 -> 안 기움
     assert search['pick'] == 1 and park['length'] == pytest.approx(length, abs=1e-4)
     assert (park['entry_gear'], park['keep_lines']) == (1, True)
     assert park['line_margin'] == pytest.approx(0.006)
