@@ -8,8 +8,8 @@
       (가까운 줄 먼저), 마지막 줄은 그대로 고름 (그 줄 탐색이 판단). ROS 미사용.
 - 차로: 0 = 입구 차로 (평행 줄, 탐색 길이 지도 출발에서 시작하는 직각 줄), 1 = U 턴 뒤 차로
 - 한 방향 길이라 되돌아가지 못함 -> 순서가 길과 안 맞으면 시작 때 오류 (조용히 건너뛰지 않음)
-- 빈 칸 = 칸 입구 쪽 절반을 라이다 빛이 min_hits 장 이상 지나갔고 칸 안 (옆은 occ_margin 안쪽, 깊이는
-  칸 전체) 에 물체 격자가 없음. 못 본 칸 (거리 밖) 은 빈 칸으로 치지 않음
+- 빈 칸 = 칸 입구 쪽 절반을 라이다 빛이 min_hits 장 이상 지나갔고 칸 안 (fusion_params.inside_slot:
+  옆·뒤는 occ_margin 안쪽, 입구 쪽은 여유 없음) 에 물체 격자가 없음. 못 본 칸 (거리 밖) 은 빈 칸으로 치지 않음
 - 한계: 출발 자리 믿음 오차 (놓은 자리 ±20 mm, ±3 deg) 로 1 m 앞 칸은 깊이 쪽 약 75 mm 까지 어긋나
   보임 -> 한 점이 아니라 칸 넓이로 판정
 실행: 라이브러리 (lot_base, lot_guard, test_lot_rows)
@@ -19,7 +19,10 @@
 import numpy as np  # 벡터
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_maneuver.fusion_params import FusionParams  # occ_margin
+from pinky_wall_parking_maneuver.fusion_params import (
+    FusionParams,
+    inside_slot,
+)  # occ_margin, 칸 안 규칙
 from pinky_wall_parking_maneuver.lot_perp import (
     perp_slot,  # 직각 칸 중심·크기
     search_line,  # 직각 탐색 길
@@ -96,7 +99,7 @@ class RowLook:
         self.reset(None)
 
     def reset(self, robot):
-        self.view = LidarView(self.op)
+        self.view = LidarView()
         self.rays = RaySeen(self.view.cell, self.view.max_range)  # 같은 격자·거리
         self.at, self.scans = robot, 0
 
@@ -148,7 +151,9 @@ class RowLook:
             lx = d @ (np.cos(c[2]), np.sin(c[2]))
             ly = d @ (-np.sin(c[2]), np.cos(c[2]))
             half = width / 2 - self.margin  # 옆은 안쪽 폭 (이웃 물체 가장자리 봐줌)
-            inside = (abs(lx) <= depth / 2) & (abs(ly) < half)  # 깊이는 칸 전체
+            inside = inside_slot(
+                ly + width / 2, lx + depth / 2, (0, width), depth, self.margin
+            )
             if self.looked(c, depth, half) and not np.any(inside):
                 out.append(name)
         return out

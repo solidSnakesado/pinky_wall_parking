@@ -53,7 +53,7 @@ def test_unseen_bits_travel_with_goal():
     wire, got = Wire(), []
     box = GoalInbox(wire, lambda pose, t: got.append(t))
     GoalSender(wire).send(
-        (0.5, -0.2, 0.0), (0.23, 0.12), [], Time(sec=1), ends=(1,), unseen=(-1,)
+        (0.5, -0.2, 0.0), (0.23, 0.12), Time(sec=1), ends=(1,), unseen=(-1,)
     )
     assert box.ends[got[-1]] == (1,) and box.unseen[got[-1]] == (-1,)
 

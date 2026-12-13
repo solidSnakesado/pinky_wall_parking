@@ -2,7 +2,7 @@
 
 칸 확정과 goal
 
-역할: slot_side 쪽 후보로 최근 confirm_k 개가 confirm_tol 안이면 확정 (check), 확정 칸 평균과 이웃 차·물체 격자
+역할: slot_side 쪽 후보로 최근 confirm_k 개가 confirm_tol 안이면 확정 (check), 확정 칸 평균과 물체 격자
       (goal), 이웃 칸이 없는 칸 끝 (ends). (search_core.py 의 SearchCore 가 상속, 파일 200 줄 규칙)
 """
 
@@ -21,7 +21,7 @@ from pinky_wall_parking_maneuver.search_params import skip_text
 class SearchConfirm:
     """Slot confirmation and the goal (mixin for SearchCore, uses its attributes)."""
 
-    def check(self, cands, n_lines, cars, diag, now):
+    def check(self, cands, n_lines, diag, now):
         """Update the confirmation run with this image's candidates; return True when
         confirmed.
         """
@@ -45,7 +45,8 @@ class SearchConfirm:
         if best is None or best.src['check'] != self.p['need']:
             if now - self.dbg_t >= 1.0:  # 진단: 확정에 못 쓰는 경우 (1 초 1 번)
                 self.dbg_t = now
-                self.log.append(skip_text(best, len(cands), diag, n_lines, cars))
+                n_occ = len(self.track.occupied())  # 라이다 물체 칸 수
+                self.log.append(skip_text(best, len(cands), diag, n_lines, n_occ))
             return False
         self.hits = (self.hits + [best])[-self.p['confirm_k'] :]  # 최근 confirm_k 개
         mx, my = np.mean([h.cx for h in self.hits]), np.mean([h.cy for h in self.hits])
@@ -60,8 +61,8 @@ class SearchConfirm:
         return len(self.hits) >= self.p['confirm_k'] and spread <= self.p['confirm_tol']
 
     def goal(self):
-        """Return the confirmed slot: pose (cx, cy, yaw), size (length, width), neighbor
-        cars, object cells near it.
+        """Return the confirmed slot: pose (cx, cy, yaw), size (length, width), object
+        cells near it (any shape).
         """
         h = self.hits
         cx, cy = float(np.mean([s.cx for s in h])), float(np.mean([s.cy for s in h]))
@@ -78,7 +79,7 @@ class SearchConfirm:
             for x, y in self.track.occupied()
             if math.hypot(x - cx, y - cy) <= near
         ]
-        return (cx, cy, yaw), size, self.track.pucks(), occ  # 모양 무관 물체 격자
+        return (cx, cy, yaw), size, occ  # 모양 무관 물체 격자
 
     def ends(self, pose, length):
         """Return (open, unseen): the ends of the slot (pose, length) with no neighbor

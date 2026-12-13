@@ -32,7 +32,7 @@ def label_bag(bag, cfg):
     if core is None or not core.hits:  # 칸 후보가 한 번도 없음 = 정답을 만들 기준 없음
         return f'{res["result"]} 후보 0', {}
     lab = cfg['label']
-    slot, size, _, _ = core.goal()
+    slot, size, _ = core.goal()
     lines = structure(core.map.lines(), slot, size, lab)
     classes = class_map(core.map, lines, slot, size, lab)
     out = {'gray': [], 'hidden': [], 'rule': [], 'label': []}

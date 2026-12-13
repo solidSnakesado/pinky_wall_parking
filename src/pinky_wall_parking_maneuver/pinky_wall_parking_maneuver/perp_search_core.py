@@ -4,7 +4,7 @@
 
 역할: 직각 칸 줄 앞 차로를 달리는 동안 (주행은 lot_drive 가 지도 길로) 라이다와 카메라로 빈 직각 칸을 찾아
       확정한다. 자세는 모두 탐색 출발 기준 (출발 = 원점, 진행 = +x). 노드는 perp_search_node.
-방법: scan  : 스캔 점 -> LidarView (모양 무관 물체 격자 + 원통 = 핑키 중심) + RaySeen (빛이 지나간 격자)
+방법: scan  : 스캔 점 -> LidarView (모양 무관 물체 격자) + RaySeen (빛이 지나간 격자)
       image : LineMap.add (영상, 자세, 라이다가 본 물체 자리 가림) -> 지도 선 -> perp_find.find_perp
               (칸 후보, 라이다 점 없음 + 빛이 칸 가운데를 지나감 (ray_seen) = 빈 칸) -> 빈 칸 중
               진행 방향 첫 칸 (다 지나친 칸 제외) -> 최근 confirm_k 개가 모두 평균에서 confirm_tol
@@ -13,7 +13,7 @@
               안에서는 보이지 않음. 먼 곳도 한 줄 오차 <= confirm_tol 인 거리까지만 지도에 들어감
       entrance: 후보들의 입구 (q0) 와 나눔 선 방향으로 칸 입구 선 (perp_find.entrance) -> 노드가
               odom 으로 바꿔 알림, lot_drive 가 그 선에서 차선 유지 거리로 달림
-      goal  : 확정한 confirm_k 개의 평균 칸 (중심, 방향, 깊이 x 폭) + 원통 + 물체 격자 전부 (직각 계획 범위는
+      goal  : 확정한 confirm_k 개의 평균 칸 (중심, 방향, 깊이 x 폭) + 물체 격자 전부 (직각 계획 범위는
               차로 건너편까지)
 실행: 라이브러리 (perp_search_node, test_perp_search)
 """
@@ -42,7 +42,7 @@ class PerpSearchCore:
 
     def __init__(self, p, fp, op, size):
         self.p, self.fp, self.op, self.size = p, fp, op, size
-        self.track = LidarView(op)
+        self.track = LidarView()
         self.rays = RaySeen(self.track.cell, self.track.max_range)  # 같은 격자·거리
         self.map = LineMap.with_camera(p['camera_file'], p['confirm_tol'])
         self.hits, self.scans, self.end, self.last = [], 0, None, {}
@@ -101,10 +101,10 @@ class PerpSearchCore:
         return len(self.hits) >= self.p['confirm_k'] and spread <= self.p['confirm_tol']
 
     def goal(self):
-        """Return the confirmed slot: pose (cx, cy, yaw), size (depth, width), pucks,
-        all object cells (the perpendicular plan area reaches across the lane).
+        """Return the confirmed slot: pose (cx, cy, yaw), size (depth, width), all
+        object cells (the perpendicular plan area reaches across the lane).
         """
         h = self.hits
         cx, cy = float(np.mean([s.cx for s in h])), float(np.mean([s.cy for s in h]))
         occ = [(float(x), float(y)) for x, y in self.track.occupied()]
-        return (cx, cy, h[-1].yaw), self.size, self.track.pucks(), occ
+        return (cx, cy, h[-1].yaw), self.size, occ

@@ -27,7 +27,7 @@ DEFAULTS = {
 }  # 탐색 판단 파라미터 기본값
 
 
-def skip_text(best, n_cands, diag, n_lines, cars):
+def skip_text(best, n_cands, diag, n_lines, n_occ):
     """Return the search log text when no candidate can be used for confirmation
     (slot_search_node).
     """
@@ -36,5 +36,4 @@ def skip_text(best, n_cands, diag, n_lines, cars):
         if best
         else 'no candidate (' + ' '.join(f'{k} {v}' for k, v in diag.items()) + ')'
     )
-    pucks = ', '.join(f'({c[0]:.3f}, {c[1]:.3f})' for c in cars)
-    return f'skip: {what} | lines {n_lines} | cars [{pucks}]'
+    return f'skip: {what} | lines {n_lines} | object cells {n_occ}'

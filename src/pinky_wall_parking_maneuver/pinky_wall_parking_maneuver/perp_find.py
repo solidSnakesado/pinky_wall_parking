@@ -10,7 +10,8 @@
          기준을 쓸 수 없음 (평행 칸 찾기와 다른 점)
       3. 칸 중심 = 두 선 가운데, 입구 = 두 선 입구 끝 중 차로에 가까운 쪽 (선의 차로 쪽 일부를 못 보면 끝이
          안쪽으로 밀릴 뿐 바깥으로 나오지 않음), 깊이 = 표준 깊이 (depth), 방향 = 입구 -> 안쪽
-      4. 빈 칸 = 칸 안쪽 (fp.occ_margin 여유) 에 라이다 물체 점이 없음 (평행 칸과 같은 규칙, 모양 무관)
+      4. 빈 칸 = 칸 안 (옆 나눔 선·뒤쪽은 fp.occ_margin 여유, 입구 쪽은 여유 없음) 에 라이다 물체 점이 없음
+         (fusion_params.inside_slot = 평행 칸과 같은 규칙, 모양 무관)
          + 라이다 빛이 칸 가운데를 지나간 것을 봄 (seen, ray_seen). 점이 없는 것만으로는 빈 칸이 아님:
          칸 앞 기둥이 핑키 (스캔 높이에선 작은 원통) 를 가리면 점이 없어도 차가 있음 (12-10 P3_f)
 좌표: 탐색 출발 기준 m, rad
@@ -23,6 +24,9 @@ from dataclasses import dataclass  # 후보 묶음
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 점
+
+# --- 내부 모듈 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.fusion_params import inside_slot  # 칸 안 물체 점 규칙
 
 
 @dataclass
@@ -69,12 +73,7 @@ def find_perp(lines, side, width, depth, fp, occ=None, seen=None):
             continue
         q0, m = min(qa, qb), fp.occ_margin
         oq = -side * occ[:, 1]  # 물체 점의 칸 쪽 거리
-        inside = (
-            (occ[:, 0] > xa + m)
-            & (occ[:, 0] < xb - m)
-            & (oq > q0 + m)
-            & (oq < q0 + depth - m)
-        )
+        inside = inside_slot(occ[:, 0], oq - q0, (xa, xb), depth, m)
         cx, cy = (xa + xb) / 2, -side * (q0 + depth / 2)
         looked = seen is None or seen((cx, cy))  # 빛이 가운데를 지나감 = 비어 있음을 봄
         out.append(

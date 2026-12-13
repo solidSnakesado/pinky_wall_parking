@@ -9,7 +9,7 @@
 - 구독 : odom, scan, camera/image_raw (또는 compressed), perp_search/frame (String JSON
   [x, y, yaw] odom: 다음 탐색의 기준 자세 = 탐색 선. 로봇이 아직 선 방향이 아닐 때 lot_drive 가 보냄)
 - 발행 : perp_search/state (String), perp_search/debug (String JSON: 영상마다 후보 수·고른 칸,
-  DONE 이면 goal = 학습 데이터), perp_park/goal_size, goal_cars, goal_occ, goal (slot_goal)
+  DONE 이면 goal = 학습 데이터), perp_park/goal_size, goal_occ, goal (slot_goal)
 - 서비스: perp_search/start (Trigger, 탐색 출발 = 받은 기준 자세, 없으면 지금 odom·지금 방향),
   perp_search/stop (Trigger, 줄 끝: 탐색을 END 로 끝냄. 안 끝내면 다른 차로에서 뒤늦게 확정함, 12-11)
 - 파라미터: image_topic, compressed, image_period, min_scans, laser_yaw_offset_deg,
@@ -34,7 +34,7 @@ from tf2_ros import Buffer, TransformListener  # 라이다 장착 자세
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.fusion_params import FusionParams  # 허용 값
-from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체·원통
+from pinky_wall_parking_maneuver.obstacles import ObsParams  # 내 차체
 from pinky_wall_parking_maneuver.perp_search_core import PerpSearchCore
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # 자세
 from pinky_wall_parking_maneuver.ros_helpers import run  # 노드 실행
@@ -154,16 +154,13 @@ class PerpSearchNode(SearchInputs, Node):
         self.dbg_pub.publish(String(data=json.dumps(rec)))
 
     def handoff(self):
-        (rx, ry, ryaw), size, cars, occ = self.core.goal()
+        (rx, ry, ryaw), size, occ = self.core.goal()
         cx, cy, yaw = compose(self.start, (rx, ry, ryaw))  # 출발 기준 -> odom
-        cars = [compose(self.start, (*c, 0.0))[:2] for c in cars]
         occ = [compose(self.start, (*q, 0.0))[:2] for q in occ]
-        self.sender.send(
-            (cx, cy, yaw), size, cars, self.get_clock().now().to_msg(), occ
-        )
+        self.sender.send((cx, cy, yaw), size, self.get_clock().now().to_msg(), occ)
         self.get_logger().info(
             f'goal perp slot ({cx:.3f}, {cy:.3f}), from start ({rx:.3f}, {ry:.3f}), '
-            f'{size[0]:.3f} x {size[1]:.3f} m, cars {len(cars)}, occ {len(occ)}'
+            f'{size[0]:.3f} x {size[1]:.3f} m, occ {len(occ)}'
         )
         goal = {'start': [round(rx, 4), round(ry, 4)], 'odom': [cx, cy, yaw]}
         self.set_phase(

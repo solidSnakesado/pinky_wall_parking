@@ -16,7 +16,6 @@ import math  # 각도
 import numpy as np  # 점
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_maneuver.obstacles import ObsParams  # 원통 크기
 from pinky_wall_parking_maneuver.occupancy import LidarView  # 물체 격자
 from pinky_wall_parking_maneuver.perp_find import find_perp  # 시험 대상
 from pinky_wall_parking_maneuver.ray_seen import RaySeen  # 시험 대상
@@ -44,7 +43,7 @@ def cast(sensor, circles, n=720):
 
 
 def view(circles, xs):
-    lv, rs = LidarView(ObsParams()), RaySeen()
+    lv, rs = LidarView(), RaySeen()
     for x in xs:
         pts, s = cast((x, 0.0), circles), (x, 0.0)
         lv.update(pts, s)
