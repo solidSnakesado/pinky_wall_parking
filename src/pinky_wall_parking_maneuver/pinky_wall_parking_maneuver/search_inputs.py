@@ -3,8 +3,8 @@
 탐색 센서 입력 (odom, 스캔, 영상)
 
 역할: odom 기록 (on_odom), 스캔 -> 찍힌 시각 자세로 점 -> SearchCore.scan (가까운 물체면 정지, on_scan), 영상 ->
-      SearchCore.image (칸 확정이면 STOP, on_image). (slot_search_node.py 의 SlotSearchNode 가
-      상속, 파일 200 줄 규칙)
+      SearchCore.image (칸 확정이면 STOP, on_image; 영상 간격·찍힌 시각 자세·풀기 = shot, 직각 탐색의
+      확정 뒤 다시 재기도 씀). (slot_search_node.py 의 SlotSearchNode 가 상속, 파일 200 줄 규칙)
 """
 
 # --- ROS 2, 외부 라이브러리 -------------------------------------------------------
@@ -58,24 +58,29 @@ class SearchInputs:
         ):  # 차체 앞 / 칸 쪽 옆 guard_gap 안에 물체
             self.fail(hit)
 
+    def shot(self, msg):
+        """Return (rgb, robot pose in the search frame at the image time) of image msg,
+        or None when it comes within image_period of the last one or cannot be read.
+        """
+        if self.now() - self.img_t < self.p['image_period']:
+            return None
+        self.img_t, odom = (
+            self.now(),
+            relative(self.start, pose_at(self.hist, stamp(msg), self.odom)),
+        )
+        rgb = to_rgb(self.bridge, msg, self.p['compressed'], self.get_logger())
+        return None if rgb is None else (rgb, odom)
+
     def on_image(self, msg):
         c = self.core
         if (
             self.phase != 'CRUISE'
             or self.odom is None
             or c.scans < self.p['min_scans']
-            or self.now() - self.img_t < self.p['image_period']
+            or (got := self.shot(msg)) is None
         ):
             return
-        self.img_t, odom = (
-            self.now(),
-            relative(self.start, pose_at(self.hist, stamp(msg), self.odom)),
-        )
-        if (
-            rgb := to_rgb(self.bridge, msg, self.p['compressed'], self.get_logger())
-        ) is None:
-            return
-        done = c.image(rgb, odom, self.now())  # 선 지도, 차선, 후보, 확정, 줄 끝
+        done = c.image(*got, self.now())  # 선 지도, 차선, 후보, 확정, 줄 끝
         for text in c.log:
             self.get_logger().info(text)
         if done:
