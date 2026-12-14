@@ -114,7 +114,7 @@ class LotCenter:
                 elif name != self.lane[-1]:
                     unseen = True  # 다른 줄에 아직 닿을 수 있는 모르는 칸
         last = self.lane[-1]
-        rest = [s for (n, s) in self.open(looks) if n == last]
+        rest = [s for (n, s) in self.unsettled(looks) if n == last]
         if free:
             _, _, name, slot = min(free)
             return self.center_pick(odom, name, looks, f'free slot {slot} reachable')
@@ -122,7 +122,7 @@ class LotCenter:
             return self.center_pick(odom, last, looks, 'last row: camera decides')
         return False
 
-    def open(self, looks):
+    def unsettled(self, looks):
         """Return the (row, slot) still to be looked at: not taken, not passed."""
         return [
             (n, s)

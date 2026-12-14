@@ -59,7 +59,7 @@ class LotGuard:
     """
 
     def setup_guard(self, center=False):
-        """center = keep looking at the slots while driving (lot_look, lot_center)."""
+        """Set up the guard; center = keep looking at the slots while driving."""
         self.g = {n: self.declare_parameter(n, v).value for n, v in GUARD}
         self.op, self.lidar = ObsParams(), None
         kind = LaneLook if center else RowLook
