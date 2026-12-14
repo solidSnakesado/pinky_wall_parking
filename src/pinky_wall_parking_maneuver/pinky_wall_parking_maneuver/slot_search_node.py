@@ -31,7 +31,6 @@
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import math  # 각도
-from collections import deque  # odom 기록
 
 # --- ROS 2, 외부 라이브러리 -------------------------------------------------------
 from cv_bridge import CvBridge  # 영상 변환
@@ -102,11 +101,8 @@ class SlotSearchNode(SearchInputs, SearchReport, Node):
         self.odom = None
         self.lidar = None
         self.start = None
-        self.core, self.img_t, self.hist = (
-            None,
-            -1e9,
-            deque(maxlen=600),
-        )  # 탐색 계산, 영상 시각, odom 기록
+        self.core = None  # 탐색 계산
+        self.setup_inputs()  # odom 기록, 기다리는 스캔, 영상 줄 (search_inputs)
         self.buf = Buffer()  # tf (라이다 장착 위치)
         self.tfl = TransformListener(self.buf, self)
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
@@ -125,6 +121,7 @@ class SlotSearchNode(SearchInputs, SearchReport, Node):
             p['image_topic'],
             self.on_image,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE),
+            callback_group=self.img_group,  # 영상 처리 중에도 odom·스캔을 받음
         )  # best-effort 는 거의 잃음
         self.create_service(Trigger, 'slot_search/start', self.on_start)
         self.create_timer(0.05, self.on_timer)  # 20 Hz
@@ -169,12 +166,13 @@ class SlotSearchNode(SearchInputs, SearchReport, Node):
                 math.hypot(self.odom[0] - self.start[0], self.odom[1] - self.start[1])
                 > self.p['max_dist']
             )
-            if self.core.end or far:  # 줄 끝 / 차선 놓침 / 너무 멀리 감
-                return self.fail(
-                    self.core.end
-                    or f'max_dist {self.p["max_dist"]} m: no slot confirmed',
-                    'END' if self.core.row_done or far else 'FAIL',  # 빈 칸 없음
-                )
+            with self.unless_busy() as free:  # 영상 처리 중이면 조향만
+                if free and (self.core.end or far):  # 줄 끝 / 차선 놓침 / 너무 멀리 감
+                    return self.fail(
+                        self.core.end
+                        or f'max_dist {self.p["max_dist"]} m: no slot confirmed',
+                        'END' if self.core.row_done or far else 'FAIL',  # 빈 칸 없음
+                    )
             w = self.core.keep.turn(
                 relative(self.start, self.odom)
             )  # 선 기준 (선 전: 칸 쪽 기울기)
@@ -190,4 +188,4 @@ class SlotSearchNode(SearchInputs, SearchReport, Node):
 
 
 def main(args=None):
-    run(SlotSearchNode, args)
+    run(SlotSearchNode, args, threads=2)  # 영상 줄 + 센서 줄 (search_inputs)

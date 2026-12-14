@@ -8,6 +8,9 @@
       (near = 다시 잰 두 나눔 선, fix = 고친 칸 odom). 주차 끝 = perp_park/state 의 DONE / FAIL /
       STOP (lot_base.on_park 과 같은 판정). 주차 노드 쪽 = perp_steps.refit.
       (PerpSearchNode 가 상속, 파일 200 줄 규칙)
+주의: on_image 는 영상 줄, on_park 는 센서 줄에서 돈다 (search_inputs). 영상을 기다리고 재는 사이에
+      주차가 끝나 sent 가 None 이 될 수 있어, 처음에 읽은 사본만 쓴다 (12-15 젯슨: None 시각으로
+      보내다 노드가 죽음)
 """
 
 # --- ROS 2 -------------------------------------------------------------------------
@@ -35,14 +38,15 @@ class PerpTrack:
             self.sent = None  # 주차 끝 = 다시 재기 끝
 
     def on_image(self, msg):
-        if self.phase != 'DONE' or self.sent is None:
+        sent, core, start = self.sent, self.core, self.start  # 영상 줄 사본 (아래 참고)
+        if self.phase != 'DONE' or sent is None:
             return super().on_image(msg)  # 탐색 중 (search_inputs)
         if (got := self.shot(msg)) is None:
             return None
-        fix = self.core.refine(*got)  # 가까이서 다시 잰 칸 (출발 기준)
+        fix = core.refine(*got)  # 가까이서 다시 잰 칸 (출발 기준)
         if fix is not None:
-            fix = compose(self.start, fix)  # odom
-            self.fix_pub.publish(pose_msg(fix, self.sent))
+            fix = compose(start, fix)  # odom
+            self.fix_pub.publish(pose_msg(fix, sent))
         self.publish_record(
             'refine', img=stamp(msg), fix=fix and [round(v, 4) for v in fix]
         )

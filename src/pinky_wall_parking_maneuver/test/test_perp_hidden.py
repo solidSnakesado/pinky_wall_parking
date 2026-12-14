@@ -6,7 +6,8 @@
       1. 본 나눔 선 하나 + 로봇 쪽 앞 칸의 물체 -> 칸 폭으로 채운 후보 (one), 빈 칸 판정은 쌍과 같음
       2. 채우지 않는 경우: 가린 물체 없음 (줄 시작 앞 빈 바닥), 그 자리를 선 없는 바닥으로 봄,
          그 사이에 본 선이 있음, clear 를 안 줌 (옛 동작)
-      3. 입구 선: 후보가 없어도 입구 끝이 보인 나눔 선으로 만듦, 끝이 덮인 선은 안 씀
+      3. 입구 선: 후보가 있든 없든 입구 끝이 보인 나눔 선으로만 만듦, 끝이 덮인 선은 안 씀
+         (12-15 젯슨 rear_1: 입구 쪽이 잘린 조각의 끝을 후보 입구로 써 70 mm 안쪽)
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
         src/pinky_wall_parking_maneuver/test/test_perp_hidden.py
 """
@@ -83,5 +84,24 @@ def test_entrance_without_candidates_uses_seen_divider_ends():
     assert (x, y, yaw) == pytest.approx((0.65, -Q0, 0.0))
     assert entrance(SEEN, [], 1, FP, hidden) is None  # 입구 끝이 덮였을 수 있음
     assert entrance(SEEN, [], 1, FP) is None  # clear 없음 = 옛 동작
-    cands = find_perp([across(0.5), across(0.65)], 1, W, DEPTH, FP)
-    assert entrance(SEEN, cands, 1, FP, hidden) == pytest.approx((0.575, -Q0, 0.0))
+    pair = [across(0.5), across(0.65)]
+    cands = find_perp(pair, 1, W, DEPTH, FP)
+    assert entrance(pair, cands, 1, FP) == pytest.approx((0.575, -Q0, 0.0))  # 옛 동작
+    assert entrance(pair, cands, 1, FP, hidden) is None  # 후보가 있어도 끝을 봐야 함
+
+
+def test_entrance_skips_a_divider_cut_on_the_lane_side():
+    cut = Q0 + 0.07  # 입구 쪽 70 mm 를 못 본 조각 (rear_1: 44 mm 조각)
+    lines = [across(0.5, q0=cut, q1=cut + 0.044), across(0.65)]
+
+    def end_seen(p, e, dist):  # 잘린 조각의 끝 앞은 아직 선 (못 봄)
+        return p[1] == pytest.approx(-Q0)
+
+    cands = find_perp(lines, 1, W, DEPTH, FP)
+    assert cands[0].q0 == pytest.approx(Q0)  # 후보 입구 = 가까운 끝 (min) 은 맞음
+    assert entrance([lines[0]], [], 1, FP, end_seen) is None  # 조각 하나뿐 = 선 없음
+    x, y, _ = entrance(lines, cands, 1, FP, end_seen)
+    assert (x, y) == pytest.approx((0.65, -Q0))  # 끝을 본 선만
+    one = find_perp([lines[0]], 1, W, DEPTH, FP, occ=[(0.27, -0.26)], clear=hidden)
+    assert one[0].q0 == pytest.approx(cut)  # 채운 후보는 잘린 끝을 입구로 씀
+    assert entrance([lines[0]], one, 1, FP, end_seen) is None  # 그 입구는 안 씀
