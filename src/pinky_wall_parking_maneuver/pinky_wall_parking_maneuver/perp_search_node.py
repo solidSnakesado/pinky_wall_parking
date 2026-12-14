@@ -5,11 +5,15 @@
 역할: lot_drive 가 직각 칸 줄 앞 차로를 지도 길로 천천히 달리는 동안 카메라·라이다로 빈 직각 칸을 찾아 확정하고,
       확정하면 perp_park 에 칸을 넘긴다 (perp_park/goal_*). 이 노드는 cmd_vel 을 내지 않음 (주행·앞 감시·줄 끝
       = lot_drive). 계산은 perp_search_core, 센서 입력은 search_inputs (평행 탐색과 같은 코드).
+      넘긴 뒤 주차가 끝날 때까지 영상을 계속 보며 가까이서 다시 잰 칸을 perp_park/goal_fix 로 보낸다
+      (perp_track; 주차 노드가 기어 바꿀 때 남은 경로를 고침).
 - 토픽·서비스 이름은 노드 이름으로 시작 (기본 perp_search; 줄 선택 룰은 줄마다 perp_search_<줄> 로 띄움)
 - 구독 : odom, scan, camera/image_raw (또는 compressed), perp_search/frame (String JSON
-  [x, y, yaw] odom: 다음 탐색의 기준 자세 = 탐색 선. 로봇이 아직 선 방향이 아닐 때 lot_drive 가 보냄)
+  [x, y, yaw] odom: 다음 탐색의 기준 자세 = 탐색 선. 로봇이 아직 선 방향이 아닐 때 lot_drive 가 보냄),
+  perp_park/state (주차 끝 = 다시 재기 끝)
 - 발행 : perp_search/state (String), perp_search/debug (String JSON: 영상마다 후보 수·고른 칸,
-  DONE 이면 goal = 학습 데이터), perp_park/goal_size, goal_occ, goal (slot_goal)
+  DONE 이면 goal = 학습 데이터, refine = 다시 잰 나눔 선 near 와 칸 fix), perp_park/goal_size,
+  goal_occ, goal, goal_fix (slot_goal)
 - 서비스: perp_search/start (Trigger, 탐색 출발 = 받은 기준 자세, 없으면 지금 odom·지금 방향),
   perp_search/stop (Trigger, 줄 끝: 탐색을 END 로 끝냄. 칸을 확정하는 중이면 마저 보고
     DONE / END (confirm_run.Hold). 탐색 중이 아니면 실패로 답함)
@@ -37,6 +41,7 @@ from tf2_ros import Buffer, TransformListener  # 라이다 장착 자세
 from pinky_wall_parking_maneuver.fusion_params import FusionParams  # 허용 값
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 내 차체
 from pinky_wall_parking_maneuver.perp_search_core import PerpSearchCore
+from pinky_wall_parking_maneuver.perp_track import PerpTrack  # 넘긴 뒤 다시 재기
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # 자세
 from pinky_wall_parking_maneuver.ros_helpers import run  # 노드 실행
 from pinky_wall_parking_maneuver.search_inputs import SearchInputs  # 센서 입력
@@ -57,7 +62,7 @@ PARAMS = (
 )
 
 
-class PerpSearchNode(SearchInputs, Node):
+class PerpSearchNode(PerpTrack, SearchInputs, Node):
     def __init__(self):
         super().__init__('perp_search')
         self.p = p = {n: self.declare_parameter(n, v).value for n, v in PARAMS}
@@ -68,6 +73,7 @@ class PerpSearchNode(SearchInputs, Node):
         self.buf = Buffer()
         self.tfl = TransformListener(self.buf, self)
         self.sender = GoalSender(self, 'perp_park')
+        self.track_park('perp_park')  # 넘긴 뒤 다시 잰 칸 보내기 (perp_track)
         self.state_pub = self.create_publisher(String, f'{name}/state', 10)
         self.dbg_pub = self.create_publisher(String, f'{name}/debug', 50)
         self.create_subscription(String, f'{name}/frame', self.on_frame, 10)
@@ -102,6 +108,7 @@ class PerpSearchNode(SearchInputs, Node):
             return response
         size = (self.p['slot_depth'], self.p['slot_width'])
         self.start, self.frame = self.frame or self.odom, None  # 기준 자세는 한 번만
+        self.sent = None
         self.core = PerpSearchCore(self.p, self.fp, self.op, size)
         self.get_logger().info(
             f'lines seen up to {self.core.map.lp.far:.3f} m ahead, robot in the search '
@@ -161,7 +168,8 @@ class PerpSearchNode(SearchInputs, Node):
         (rx, ry, ryaw), size, occ = self.core.goal()
         cx, cy, yaw = compose(self.start, (rx, ry, ryaw))  # 출발 기준 -> odom
         occ = [compose(self.start, (*q, 0.0))[:2] for q in occ]
-        self.sender.send((cx, cy, yaw), size, self.get_clock().now().to_msg(), occ)
+        self.sent = self.get_clock().now().to_msg()  # 다시 잰 칸도 이 시각으로 보냄
+        self.sender.send((cx, cy, yaw), size, self.sent, occ)
         self.get_logger().info(
             f'goal perp slot ({cx:.3f}, {cy:.3f}), from start ({rx:.3f}, {ry:.3f}), '
             f'{size[0]:.3f} x {size[1]:.3f} m, occ {len(occ)}'
