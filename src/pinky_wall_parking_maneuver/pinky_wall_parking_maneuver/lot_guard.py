@@ -4,7 +4,8 @@
 
 역할: lot_drive_node 의 LotDriveNode 가 상속 (파일 200 줄 규칙으로 나눔). 줄 선택 룰 (rows) 이면 출발 전
       (IDLE) 스캔을 RowLook 에 모아 직각 칸이 비었는지 미리 봄 (look_free). 차로 가운데 주행 (center) 이면
-      LaneLook 에 입구 차로를 달리는 동안 (ENTER) 에도 쌓음 (look_states, lot_center).
+      LaneLook 에 지도 길을 달리는 동안 (ENTER, UTURN, TO_EXIT) 에도 쌓음 (look_states,
+      lot_center, lot_lower).
       이 노드가 지도 길 (ENTER, UTURN, TO_EXIT) 을 달리는 동안 스캔을 찍힌 시각 자세로 점으로 바꿔,
       차체 앞 guard_gap 안에 물체가 있으면
       LotDrive.block(글) (멈춰 기다림), 없으면 block(None) (다시 감).
@@ -34,7 +35,10 @@ from tf2_ros import (
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_base import DRIVES  # 지도 길 상태
 from pinky_wall_parking_maneuver.lot_look import LaneLook  # 달리며 칸 보기
-from pinky_wall_parking_maneuver.lot_rows import RowLook  # 출발 전 라이다로 칸 보기
+from pinky_wall_parking_maneuver.lot_rows import (
+    RowLook,  # 출발 전 라이다로 칸 보기
+    plan_rows,  # 줄 순서 검사
+)
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체 크기, 여유
 from pinky_wall_parking_maneuver.pose_math import (
     compose,  # 자세 곱
@@ -45,6 +49,8 @@ from pinky_wall_parking_maneuver.pose_math import (
 from pinky_wall_parking_maneuver.ros_helpers import lidar_mount  # 라이다 장착 자세
 from pinky_wall_parking_maneuver.search_guard import guard_hit  # 앞 물체 판정
 from pinky_wall_parking_maneuver.search_params import DEFAULTS  # guard_gap 기본값
+
+LOOKS = ('ENTER', 'UTURN', 'TO_EXIT')  # 달리며 칸을 보는 지도 길 상태
 
 GUARD = (
     ('laser_yaw_offset_deg', 0.0),
@@ -63,6 +69,8 @@ class LotGuard:
         self.g = {n: self.declare_parameter(n, v).value for n, v in GUARD}
         self.op, self.lidar = ObsParams(), None
         kind = LaneLook if center else RowLook
+        if self.drive.plan:  # 줄 순서: 가운데 주행이 아니면 U 턴 뒤 줄은 하나만
+            plan_rows(self.drive.lot, sum(self.drive.plan, []), center)
         self.look = kind(self.op) if self.drive.plan else None  # 줄 선택 룰
         if center and self.look:
             self.drive.use_center(self.look_states, self.look.view.cell)
@@ -74,7 +82,7 @@ class LotGuard:
         )
 
     def on_scan(self, msg):
-        moving = isinstance(self.look, LaneLook) and self.drive.state == 'ENTER'
+        moving = isinstance(self.look, LaneLook) and self.drive.state in LOOKS
         look = self.look if self.drive.state == 'IDLE' or moving else None  # 칸 보기
         if self.odom is None or not (look or self.drive.state in DRIVES):
             return

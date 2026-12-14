@@ -45,9 +45,10 @@ def lane_of(lot, name):
     return 0 if np.allclose(start[:2], lot.start[:2]) else 1
 
 
-def plan_rows(lot, names):
+def plan_rows(lot, names, moving=True):
     """Return [entry lane rows, U-turn lane rows] of names in the given order, or raise
     ValueError when the order cannot be driven (one-way route, no going back).
+    moving: the lane look while driving (lot_center) also picks U-turn lane rows.
     """
     names = [n for n in names if n]
     if len(set(names)) != len(names):
@@ -58,7 +59,7 @@ def plan_rows(lot, names):
     plan = [[n for n, k in zip(names, lanes, strict=True) if k == i] for i in (0, 1)]
     for i, group in enumerate(plan):
         for n in group[:-1]:  # 마지막이 아닌 줄 = 출발 때 라이다로 미리 봐야 함
-            if i or n not in lot.perp:
+            if (i and not moving) or n not in lot.perp:
                 raise ValueError(
                     f'rows: {n} before {group[-1]} on one lane needs the start look '
                     '(only perpendicular rows on the entry lane)'

@@ -49,7 +49,7 @@ def rows_case(lot, arg, jit):
     the evaluated kind, the start is the lot start.
     """
     rows = split(arg['rows'])
-    plan_rows(lot, rows)  # 순서가 길과 안 맞으면 launch 시작 때 오류
+    plan_rows(lot, rows, arg.get('center', '').lower() == 'true')  # 길과 안 맞으면 오류
     perp = [n for n in rows if n in lot.perp]
     if perp and arg['park_type'] not in GEARS:
         raise ValueError(f'rows {rows}: park_type must be one of {sorted(GEARS)}')

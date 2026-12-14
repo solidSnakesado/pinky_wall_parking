@@ -71,9 +71,11 @@ def look_at_start(free, shift=(0.0, 0.0, 0.0), scans=5):
 def test_plan_splits_rows_by_lane_and_rejects_orders_that_cannot_be_driven():
     assert plan_rows(LOT, ROWS) == [['N', 'PAR'], ['P']]
     assert plan_rows(LOT, ['P']) == [[], ['P']]
-    for bad in (['P', 'PAR'], ['PAR', 'N'], ['M', 'P'], ['N', 'N'], ['X']):
+    for bad in (['P', 'PAR'], ['PAR', 'N'], ['N', 'N'], ['X']):
         with pytest.raises(ValueError):
             plan_rows(LOT, bad)
+    with pytest.raises(ValueError):  # U 턴 뒤 두 줄 = 달리며 보기 (center) 일 때만
+        plan_rows(LOT, ['M', 'P'], moving=False)
 
 
 def test_look_tells_free_from_parked_slots_at_the_start():
