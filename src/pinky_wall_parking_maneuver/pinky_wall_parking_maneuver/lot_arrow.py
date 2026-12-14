@@ -23,13 +23,13 @@
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import math  # 각도
-from dataclasses import replace  # 속도 바꾼 차량 파라미터
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 벡터
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_route import (
+    at_speed,  # 탐색 속도 차량 파라미터
     forward,  # 전진만 경로
     heading,  # 화살표 방향
 )
@@ -126,9 +126,7 @@ class LotArrow:
             return False
         tail = np.asarray(self.lot.entry, float)[0]
         goal = (float(tail[0]), float(tail[1]), heading(self.lot.entry)[1])
-        slow = replace(
-            self.cp, v_max=self.cruise, v_slow=min(self.cp.v_slow, self.cruise)
-        )
+        slow = at_speed(self.cp, self.cruise)
         gears = forward(odom, self.to_odom(goal), slow)
         if not gears:
             return False

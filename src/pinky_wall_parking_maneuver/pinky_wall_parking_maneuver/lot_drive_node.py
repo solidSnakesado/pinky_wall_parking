@@ -58,6 +58,7 @@ PARAMS = (
     ('lead_max', 0.49),
     ('entry_back', 0.0),  # 출발 = 입구 화살표 꼬리에서 이만큼 뒤 (m, lot_map.load_lot)
     ('arrow_fix', False),  # 입구 화살표를 보고 지도 자세를 고친 뒤 출발 (lot_arrow)
+    ('center', False),  # 줄 선택 룰: 입구 차로 가운데를 달리며 라이다로 줄 고르기
     # 직각 3a 정답 칸 이름 (줄 이름을 받지 않음: N 은 ROS 파라미터 YAML 에서 bool)
     ('slot', ''),
     ('perp_search', False),  # 3b: 직각 칸을 perp_search 로 찾기 (False = 3a 정답 칸)
@@ -100,7 +101,7 @@ class LotDriveNode(LotGuard, LotLinks, Node):
         self.create_subscription(String, 'lot_arrow/seen', self.on_arrow, 10)
         self.setup_links([n for n in rows if n in lot.perp])  # 탐색·주차 노드와 연결
         self.create_service(Trigger, 'lot_drive/start', self.on_start)
-        self.setup_guard()  # scan 구독, 라이다 tf
+        self.setup_guard(p['center'])  # scan 구독, 라이다 tf, 칸 보기
         self.create_timer(0.05, self.on_timer)  # 20 Hz (탐색 노드와 같음)
         self.get_logger().info(
             f'lot_drive ready: map {p["map_file"]}, park_type {p["park_type"]}, '

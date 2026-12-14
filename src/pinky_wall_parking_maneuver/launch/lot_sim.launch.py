@@ -16,7 +16,8 @@
 인자: map (기본 lot_v28_map.yaml), park_type, row (PAR), slot (평가 정답 칸, 비우면 줄의 첫 칸),
       lead_max, entry_back (출발 = 입구 화살표 꼬리 뒤 m, 기본 0), seed, jitter_xy, jitter_deg,
       arrows (true = 바닥 화살표 보기, fix = 입구에서 자세도 고침), perp_search (true = 직각 칸 카메라 탐색 3b),
-      rows, cand_noise (true = 칸 후보 실물 잡음, 난수 = crc32(조건 + seed), lot_par_noisy.sh).
+      rows, center (true = rows 의 입구 차로 줄을 가운데 주행하며 라이다로 고름),
+      cand_noise (true = 칸 후보 실물 잡음, 난수 = crc32(조건 + seed), lot_par_noisy.sh).
       PASS 인자 (decider, policy_file, line_model, parked, pick, entry_gear, ...) 는 준 것만
       slot_parallel_sim 으로 넘김 (비우면 그 launch 기본값. 조건 묶음 = tools/sim/cases/lot_par.sh)
 실행: ros2 launch pinky_wall_parking_maneuver lot_sim.launch.py parked:=1,2 pick:=1 \
@@ -47,6 +48,7 @@ from launch_ros.parameter_descriptions import ParameterValue  # 글자 파라미
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_map import load_lot  # 지도
 from pinky_wall_parking_maneuver.lot_sim_args import (
+    drive_params,  # lot_drive 노드 파라미터
     jitter,  # 출발 흔들기
     noise_seed,  # 칸 후보 잡음 seed
     par_case,  # 평행 줄 인자
@@ -68,6 +70,7 @@ OWN = [
     ('lead_max', '0.49'),
     ('entry_back', '0.0'),  # 출발을 입구 화살표 꼬리 뒤로 (m, 화살표 보고 주행 = 0.4)
     ('arrows', 'false'),  # true = 바닥 화살표 보기 (기록), fix = 입구에서 자세도 고침
+    ('center', 'false'),  # true = 입구 차로 가운데를 달리며 라이다로 줄 고르기 (rows)
     ('seed', ''),
     ('jitter_xy', '0.0'),
     ('jitter_deg', '0.0'),
@@ -145,22 +148,13 @@ def setup(context):
         remappings=[('cmd_vel', mod.DRIVES[model]), ('scan', scan)],
         parameters=[
             {
-                'use_sim_time': True,
-                'map_file': path,
-                'park_type': arg['park_type'],
-                'lead_max': float(arg['lead_max']),
-                'entry_back': float(arg['entry_back']),
-                'arrow_fix': arg['arrows'].lower() == 'fix',
-                'slot': arg['slot'],  # 줄 이름 (N) 은 ROS 파라미터 YAML 에서 bool
-                'perp_search': extra.get('search') == 'perp',
+                **drive_params(arg, path, extra, yaw_off, near),
                 # 줄 선택 룰 (준 때만. 글자로 고정: N 한 글자는 YAML 에서 bool)
                 **(
                     {'rows': ParameterValue(arg['rows'], value_type=str)}
                     if arg['rows']
                     else {}
                 ),
-                'laser_yaw_offset_deg': yaw_off,
-                'near_correction': near,
             }
         ],
     )

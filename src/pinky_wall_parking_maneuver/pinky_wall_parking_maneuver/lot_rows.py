@@ -146,14 +146,22 @@ class RowLook:
         occ, out = self.view.occupied(), []
         for name in (s for s in row.slots if s != '-'):
             x, y, yaw, depth, width = perp_slot(row, name)
-            c = to_odom((x, y, yaw))  # 칸 중심 (x = 입구 -> 안쪽)
-            d = occ - np.array(c[:2])
-            lx = d @ (np.cos(c[2]), np.sin(c[2]))
-            ly = d @ (-np.sin(c[2]), np.cos(c[2]))
-            half = width / 2 - self.margin  # 옆은 안쪽 폭 (이웃 물체 가장자리 봐줌)
-            inside = inside_slot(
-                ly + width / 2, lx + depth / 2, (0, width), depth, self.margin
-            )
-            if self.looked(c, depth, half) and not np.any(inside):
+            if self.state(occ, to_odom((x, y, yaw)), depth, width) == 'free':
                 out.append(name)
         return out
+
+    def state(self, occ, c, depth, width):
+        """Return 'free', 'taken' (objects inside) or 'unseen' (rays did not reach it)
+        for the slot at c (odom pose, x = entrance -> inside), depth x width (m);
+        occ = occupied cell centers (LidarView.occupied).
+        """
+        d = occ - np.array(c[:2])
+        lx = d @ (np.cos(c[2]), np.sin(c[2]))
+        ly = d @ (-np.sin(c[2]), np.cos(c[2]))
+        half = width / 2 - self.margin  # 옆은 안쪽 폭 (이웃 물체 가장자리 봐줌)
+        inside = inside_slot(
+            ly + width / 2, lx + depth / 2, (0, width), depth, self.margin
+        )
+        if np.any(inside):
+            return 'taken'
+        return 'free' if self.looked(c, depth, half) else 'unseen'

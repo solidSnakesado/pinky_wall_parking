@@ -16,6 +16,7 @@
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import math  # 방향
+from dataclasses import replace  # 속도 바꾼 차량 파라미터
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 벡터
@@ -36,6 +37,11 @@ def forward(odom, goal, cp):
     """
     gears = plan(odom, goal, cp, final_dir=1)
     return gears if gears and all(d == 1 for _, d in gears) else None
+
+
+def at_speed(cp, v):
+    """Return CarParams cp driving at most v (m/s): the search speed of the lanes."""
+    return replace(cp, v_max=v, v_slow=min(cp.v_slow, v))
 
 
 def length(gears):

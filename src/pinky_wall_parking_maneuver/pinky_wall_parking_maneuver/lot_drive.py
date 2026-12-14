@@ -12,6 +12,7 @@
       PARKED. 3b (search) = IDLE -> PERP_SEARCH (줄 앞 차로를 탐색 속도로 지도 길 주행, perp_search 가
       칸 확정) -> PERP_PARK -> PARKED. 길 끝에서는 탐색 노드에 알리고 서서 답을 기다림 (확정 중이던 칸은
       마저 봄): END 면 출구 차로는 EXITED, 아니면 UTURN -> TO_EXIT.
+      차로 가운데 주행 (use_center) 을 켜면 입구 차로의 줄을 달리며 라이다로 고름 (lot_center).
       화살표로 고치기 (use_arrows) 를 켜면 출발 뒤 먼저 입구 화살표 쪽으로 곧게 가며 (ENTER, arrow_wait) 그
       화살표로 지도 자세를 고친 다음 위 순서를 시작 (lot_arrow).
       어디서든 자식 노드 실패 = FAIL. 지도 길 (ENTER, UTURN, TO_EXIT) 은 이 노드가 달리고, 앞에 물체가
@@ -27,6 +28,7 @@ from pinky_wall_parking_maneuver.lot_base import (
     LotBase,  # 좌표, 기록, 구간 시작
     rnd,  # 기록용 반올림
 )
+from pinky_wall_parking_maneuver.lot_center import LotCenter  # 차로 가운데 주행
 from pinky_wall_parking_maneuver.lot_route import (
     exit_goal,  # 출구 자세
     forward,  # 전진만 경로
@@ -37,7 +39,7 @@ from pinky_wall_parking_maneuver.lot_uturn import LotUturn  # 줄 끝 -> U 턴 �
 SEARCHES = {'PAR_SEARCH': 'PAR_PARK', 'PERP_SEARCH': 'PERP_PARK'}  # 탐색 -> 주차 상태
 
 
-class LotDrive(LotArrow, LotUturn, LotBase):
+class LotDrive(LotArrow, LotCenter, LotUturn, LotBase):
     """Parking-lot drive sequence (state machine inputs)."""
 
     # --- 입력 ---------------------------------------------------------------------
@@ -62,6 +64,8 @@ class LotDrive(LotArrow, LotUturn, LotBase):
             self.line = None  # 아직 그 줄 차로가 아님 (U 턴부터)
             self.record('start', rule='no row on the entry lane')
             return self.after_row('no row on the entry lane', odom)
+        if self.eye is not None and self.center_start(odom, names):
+            return None  # 차로 가운데를 달리며 줄 고르기 (lot_center)
         self.record(
             'start',
             decision=self.choose(names, look)
@@ -80,6 +84,10 @@ class LotDrive(LotArrow, LotUturn, LotBase):
             return self.go(
                 'PERP_PARK', 'park_start', rule='3a: slot from the map (truth)'
             )
+        self.lane_enter(odom)
+
+    def lane_enter(self, odom):
+        """Start the lane change onto the parallel row search start (ENTER)."""
         gears, lead, goal = lane_change(
             odom,
             self.pose,
@@ -103,6 +111,8 @@ class LotDrive(LotArrow, LotUturn, LotBase):
         keep = self.state == 'PERP_SEARCH' and self.keep and self.joined(odom)
         v, w = (self.keep_step(odom) or (0.0, 0.0)) if keep else self.follow.step(odom)
         if self.wait_done(odom):  # 입구 화살표로 고쳤거나 못 본 채 구간 끝: 이제 출발
+            return 0.0, 0.0
+        if self.lane is not None and self.center_step(odom):  # 줄로 옮김 / 차로 끝
             return 0.0, 0.0
         if v or not (keep or self.follow.done):
             return v, w
