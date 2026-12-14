@@ -27,7 +27,7 @@ def side_overshoot(pose, slot, sp, op):
 
 def line_boxes(slot, sp):
     """Return the front / rear neighbor slot rectangles (world Obb, line centers) if
-    keep_lines, else [].
+    keep_lines, else []. No rectangle at an end in sp.open_ends (no neighbor slot).
     """
     if not sp.keep_lines:
         return []
@@ -39,12 +39,13 @@ def line_boxes(slot, sp):
             sp.width / 2,
         )
         for sx in (-sp.length, sp.length)
+        if math.copysign(1, sx) not in sp.open_ends
     ]
 
 
 def line_intrusion(pose, slot, sp, op):
     """Return how far (m) the body at pose enters the front / rear neighbor slots (0 if
-    it does not).
+    it does not). An end in sp.open_ends has no neighbor slot and is not counted.
     """
     pts = [
         slot.to_slot((x, y, 0))[:2] for x, y in robot_obb(pose, op).corners()
@@ -61,4 +62,6 @@ def line_intrusion(pose, slot, sp, op):
         pts = out
         if not pts:
             return 0.0
-    return max(0.0, max(abs(x) for x, _ in pts) - sp.length / 2)  # 나눔 선 밖 깊이
+    ends = [k for k in (-1, 1) if k not in sp.open_ends]  # 이웃 칸이 있는 끝
+    deep = [k * x - sp.length / 2 for x, _ in pts for k in ends]  # 나눔 선 밖 깊이
+    return max([0.0, *deep])
