@@ -10,6 +10,7 @@
   (칸 쪽이 줄마다 달라 노드를 나눔, 토픽·서비스는 노드 이름으로 시작), 그리고 slot_parallel_sim 이
   띄우지 않는 쪽의 탐색·주차 노드 (정답이 직각이면 slot_search + slot_parallel, 평행이면 perp_park)
 - rows 를 비우면 예전과 같음: 3b (search perp) 일 때 perp_search 하나
+- arrow_nodes: arrows true / fix 면 바닥 화살표 보기 노드 (lot_arrow_node, 카메라가 켜진 조건에서만 뜻 있음)
 실행: 라이브러리 (lot_sim.launch.py)
 """
 
@@ -150,3 +151,13 @@ def more_nodes(lot, arg, extra, yaw_off, near):
     elif extra.get('park_node') != 'perp_park' and perp:  # 정답 평행 -> 직각 주차 추가
         out.append(perp_park(lot, arg, perp[0], yaw_off, near))
     return out
+
+
+def arrow_nodes(arg, yaw_off, near):
+    """Return the lot_arrow node spec (camera + lidar -> floor arrows seen) if arrows
+    is true or fix; the case must have the camera on (a search case).
+    """
+    if arg['arrows'].lower() not in ('true', 'fix'):
+        return []
+    p = {'use_sim_time': True, 'laser_yaw_offset_deg': yaw_off, 'near_correction': near}
+    return [('lot_arrow_node', 'lot_arrow', [], p)]

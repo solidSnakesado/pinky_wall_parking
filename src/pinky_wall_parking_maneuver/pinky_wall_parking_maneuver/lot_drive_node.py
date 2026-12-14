@@ -9,6 +9,8 @@
 - 구독 : odom, scan (lot_guard), 탐색 기록·주차 상태 (lot_links)
 - 발행 : cmd_vel (지도 길 동안), lot_drive/state (String, 상태 이름), lot_drive/debug (String
   JSON, 판단 기록 = 학습 데이터), 직각 탐색 기준 자세 (lot_links)
+- 구독 (화살표): lot_arrow/seen (lot_arrow_node 가 본 바닥 화살표, 없으면 안 씀) -> 지도 화살표와 짝·오차 기록
+  arrow_fix 면 출발 뒤 입구 화살표로 지도 자세를 고치고 줄로 감 (lot_arrow)
 - 서비스: lot_drive/start (Trigger, 로봇이 지도 출발 자세에 있다고 보고 시작). 부르는 서비스 = lot_links
 - 파라미터: rows (줄 선택 룰, 예 N,PAR,P: 볼 줄과 순서, 줄마다 perp_search_<줄>/start 를 부름,
   lot_rows), map_file (lot_map 지도 YAML 경로), park_type (parallel / front / rear),
@@ -54,6 +56,8 @@ PARAMS = (
     ('map_file', ''),
     ('park_type', 'parallel'),
     ('lead_max', 0.49),
+    ('entry_back', 0.0),  # 출발 = 입구 화살표 꼬리에서 이만큼 뒤 (m, lot_map.load_lot)
+    ('arrow_fix', False),  # 입구 화살표를 보고 지도 자세를 고친 뒤 출발 (lot_arrow)
     # 직각 3a 정답 칸 이름 (줄 이름을 받지 않음: N 은 ROS 파라미터 YAML 에서 bool)
     ('slot', ''),
     ('perp_search', False),  # 3b: 직각 칸을 perp_search 로 찾기 (False = 3a 정답 칸)
@@ -72,7 +76,7 @@ class LotDriveNode(LotGuard, LotLinks, Node):
         p = {n: self.declare_parameter(n, v).value for n, v in PARAMS}
         if not p['map_file']:
             raise ValueError('map_file parameter is required (lot map YAML)')
-        lot = load_lot(p['map_file'])
+        lot = load_lot(p['map_file'], p['entry_back'])
         rows = [n.strip() for n in p['rows'].split(',') if n.strip()]
         perp = p['park_type'] != 'parallel' and not rows
         row = row_of(lot.perp, p['slot']) if perp else 'PAR'
@@ -81,6 +85,8 @@ class LotDriveNode(LotGuard, LotLinks, Node):
             lot, p['park_type'], p['lead_max'], cp, row, p['perp_search'], rows
         )
         self.drive.cruise = p['cruise_v']  # 탐색 구간 속도
+        if p['arrow_fix']:  # 화살표 확정 = 탐색의 칸 확정과 같은 장 수·허용 오차
+            self.drive.use_arrows(DEFAULTS['confirm_k'], DEFAULTS['confirm_tol'])
         # odom, 발행한 기록 수, 명령 중
         self.odom = None
         self.sent = 0
@@ -91,6 +97,7 @@ class LotDriveNode(LotGuard, LotLinks, Node):
             String, 'lot_drive/debug', 50
         )  # 판단 기록 (학습 데이터)
         self.create_subscription(Odometry, 'odom', self.on_odom, 10)
+        self.create_subscription(String, 'lot_arrow/seen', self.on_arrow, 10)
         self.setup_links([n for n in rows if n in lot.perp])  # 탐색·주차 노드와 연결
         self.create_service(Trigger, 'lot_drive/start', self.on_start)
         self.setup_guard()  # scan 구독, 라이다 tf
@@ -110,6 +117,11 @@ class LotDriveNode(LotGuard, LotLinks, Node):
             yaw_of(msg.pose.pose.orientation),
         )
         self.hist.append((stamp(msg), *self.odom))  # 스캔 시각 자세용
+
+    def on_arrow(self, msg):
+        rec = json.loads(msg.data)  # 본 바닥 화살표 (lot_arrow_node, odom 좌표)
+        self.drive.see_arrow(rec['tail'], rec['head'], tuple(rec['robot']))
+        self.flush()
 
     def on_start(self, request, response):
         look = self.look_free if self.look else None  # 줄 선택 룰: 출발 전 본 칸

@@ -10,6 +10,7 @@
       (lot_perp.search_line), 칸은 탐색이 찾음 (정답 칸은 평가만),
       탐색 끔 (주차 노드가 정답 칸을 파라미터로 받음 = 센서 오차 없는 칸, 3b 에서 탐색으로 바뀜),
       perp_park 노드, 전방 (front) +1 / 후방 (rear) -1, 정렬 (빼었다 다시 넣기) 최대 1 번
+- 칸 후보 잡음 seed (noise_seed): cand_noise true 면 crc32(조건 + seed), 아니면 -1 (끔)
 - 출발 흔들기: seed 가 있으면 x, y 각 ±jitter_xy m, 방향 ±jitter_deg deg 안에서 고르게 (같은 seed = 같은 출발)
 실행: 라이브러리 (lot_sim.launch.py)
 """
@@ -17,6 +18,7 @@
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import math  # 각도
 import random  # 출발 흔들기
+import zlib  # 잡음 seed (조건 + 회차)
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_map import (
@@ -44,6 +46,16 @@ def jitter(arg):
     rng = random.Random(int(arg['seed']))
     dxy, dyaw = float(arg['jitter_xy']), float(arg['jitter_deg'])
     return rng.uniform(-dxy, dxy), rng.uniform(-dxy, dxy), rng.uniform(-dyaw, dyaw)
+
+
+def noise_seed(arg):
+    """Return the candidate-noise seed (-1 = off): crc32 of the case and the run seed,
+    so each case and run gets its own noise and a rerun gets the same.
+    """
+    if arg['cand_noise'].lower() != 'true':
+        return -1
+    key = f'{arg["parked"]}|{arg["slot"]}|{arg["entry_gear"]}|{arg["seed"]}'
+    return zlib.crc32(key.encode())
 
 
 def start_args(pose, jit):
