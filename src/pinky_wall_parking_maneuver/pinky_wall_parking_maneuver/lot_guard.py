@@ -34,11 +34,8 @@ from tf2_ros import (
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_base import DRIVES  # 지도 길 상태
-from pinky_wall_parking_maneuver.lot_look import LaneLook  # 달리며 칸 보기
-from pinky_wall_parking_maneuver.lot_rows import (
-    RowLook,  # 출발 전 라이다로 칸 보기
-    plan_rows,  # 줄 순서 검사
-)
+from pinky_wall_parking_maneuver.lot_look import LaneLook, RowLook  # 칸 보기
+from pinky_wall_parking_maneuver.lot_rows import plan_rows  # 줄 순서 검사
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체 크기, 여유
 from pinky_wall_parking_maneuver.pose_math import (
     compose,  # 자세 곱

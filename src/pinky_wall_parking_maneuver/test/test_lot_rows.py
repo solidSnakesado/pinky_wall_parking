@@ -20,9 +20,10 @@ from lot_drive_helpers import MAP, ODOM0, asked, run  # 지도, odom 원점, 주
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_drive import LotDrive  # 시험 대상
+from pinky_wall_parking_maneuver.lot_look import RowLook  # 시험 대상
 from pinky_wall_parking_maneuver.lot_map import load_lot  # 지도
 from pinky_wall_parking_maneuver.lot_perp import perp_slot, search_line  # 칸, 탐색 선
-from pinky_wall_parking_maneuver.lot_rows import RowLook, plan_rows  # 시험 대상
+from pinky_wall_parking_maneuver.lot_rows import plan_rows  # 시험 대상
 from pinky_wall_parking_maneuver.lot_sim_rows import more_nodes, rows_case
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체, 원통 크기
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # 자세

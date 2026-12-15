@@ -9,8 +9,11 @@
           min_hits 미만은 물체 격자에 안 들어감 = "그림자 또는 스침" 후보
         - 칸 가운데까지 가장 가까웠던 라이다 거리
       지도 -> odom 은 기록 자세와 같은 시각 odom 으로 맞춤 (lot_base.to_odom 과 같은 계산). 고침은 하지 않음.
+      스캔은 노드와 같은 것 (--lidar real_c1 = /scan_real, 장착 yaw -2.2, 근거리 보정;
+      ideal = /scan; sim_launch_args.LIDARS). /scan 으로 보면 스침 각 빛이 다 돌아와 노드 판정과
+      다를 수 있음 (12-15 P3_r N2)
 - 한계: 노드는 IDLE·ENTER·UTURN·TO_EXIT 동안만 스캔을 넣음, 이 도구는 기록 시각까지 모든 스캔을
-        넣음 (주차 뒤 row_pick 은 다를 수 있음). 시뮬 라이다 장착 yaw 보정 0 (--yaw-off 로 바꿈)
+        넣음 (주차 뒤 row_pick 은 다를 수 있음)
 실행 (WSL, ROS·install source 뒤):
   python3 tools/sim/lane_look_check.py runs/center/P3_r_1_bag [--slot N:N2]
   [--map src/pinky_wall_parking_sim/config/lot_v28_map.yaml] [--back 0.4]
@@ -36,12 +39,14 @@ from pinky_wall_parking_maneuver.pose_math import (
     scan_points,  # 스캔 -> 점
 )
 from pinky_wall_parking_maneuver.ros_helpers import lidar_mount  # 라이다 장착
+from pinky_wall_parking_maneuver.sim_launch_args import LIDARS  # 시뮬 라이다 -> 스캔
+from pinky_wall_parking_perception.line_extraction import REAL_NEAR  # 근거리 보정
 from rclpy.serialization import deserialize_message  # 메시지 풀기
 from rosidl_runtime_py.utilities import get_message  # 메시지 형
 from tf2_ros import Buffer  # 라이다 장착 자세
 
 MAP = 'src/pinky_wall_parking_sim/config/lot_v28_map.yaml'
-TOPICS = ['/odom', '/scan', '/tf_static', '/lot_drive/debug']
+TOPICS = ['/odom', '/scan', '/scan_real', '/tf_static', '/lot_drive/debug']
 
 
 def read(bag):
@@ -107,7 +112,7 @@ def report(look, lot, rec, hist, want):
         f'({pose[0]:.3f}, {pose[1]:.3f}, {np.degrees(pose[2]):.1f} deg) '
         f'choice {dec.get("choice")} rule {dec.get("rule")} scans {look.scans}'
     )
-    occ = look.view.occupied()
+    occ = look.cells()
     for name, states in (dec.get('look') or {}).items():
         for slot, b in slot_boxes(lot, name, pose[2]):
             said = states.get(slot)
@@ -135,38 +140,53 @@ def report(look, lot, rec, hist, want):
                 print('     ', hit[k : k + 8])
 
 
+class Feed:
+    """Scans of a bag fed in time order into a look, as the node does (same lidar)."""
+
+    def __init__(self, m, hist, lidar):
+        topic, yaw, near = LIDARS[lidar]
+        buf = Buffer()
+        for x in m['/tf_static']:
+            for tr in x.transforms:
+                buf.set_transform_static(tr, 'bag')
+        self.scans, self.hist, self.k = m[topic], hist, 0
+        self.near = REAL_NEAR if near else None
+        self.mount = lidar_mount(buf, self.scans[0].header.frame_id, yaw)
+
+    def n(self):
+        return len(self.scans)
+
+    def to(self, look, t):
+        """Add the scans stamped up to t (after the ones already added)."""
+        while self.k < len(self.scans) and stamp(self.scans[self.k]) <= t:
+            s = self.scans[self.k]
+            robot = pose_at(self.hist, stamp(s), self.hist[-1][1:])
+            sensor = compose(robot, self.mount)
+            pts = scan_points(s, sensor, self.near)
+            look.update(pts, robot, sensor[:2], s.angle_increment)
+            self.k += 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('bag')
     ap.add_argument('--slot', action='append', default=[], help='줄:칸, 예 N:N2')
     ap.add_argument('--map', default=MAP)
     ap.add_argument('--back', type=float, default=0.4, help='entry_back (m)')
-    ap.add_argument('--yaw-off', type=float, default=0.0)
+    ap.add_argument('--lidar', default='real_c1', choices=sorted(LIDARS))
     a = ap.parse_args()
     m = read(a.bag)
     lot = load_lot(Path(a.map), a.back)
-    buf = Buffer()
-    for x in m['/tf_static']:
-        for tr in x.transforms:
-            buf.set_transform_static(tr, 'bag')
     hist = [odom_pose(x) for x in m['/odom']]
     recs = [json.loads(x.data) for x in m['/lot_drive/debug']]
     picks = [
         r for r in recs if r['event'] == 'row_pick' and 'look' in r.get('decision', {})
     ]
-    print(
-        'records', len(recs), 'row_pick with look', len(picks), 'scans', len(m['/scan'])
-    )
-    scans = m['/scan']
-    mount = lidar_mount(buf, scans[0].header.frame_id, a.yaw_off)
-    look, k = LaneLook(ObsParams()), 0
+    feed = Feed(m, hist, a.lidar)
+    print('records', len(recs), 'row_pick with look', len(picks), 'scans', feed.n())
+    look = LaneLook(ObsParams())
     for rec in picks:
-        while k < len(scans) and stamp(scans[k]) <= rec['t']:
-            robot = pose_at(hist, stamp(scans[k]), hist[-1][1:])
-            sensor = compose(robot, mount)
-            pts = scan_points(scans[k], sensor, None)
-            look.update(pts, robot, sensor[:2], scans[k].angle_increment)
-            k += 1
+        feed.to(look, rec['t'])
         report(look, lot, rec, hist, set(a.slot))
 
 

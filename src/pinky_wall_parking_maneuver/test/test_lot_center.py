@@ -23,9 +23,12 @@ from lot_drive_helpers import MAP, ODOM0, run  # 지도, odom 원점, 주행
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_drive import LotDrive  # 시험 대상
-from pinky_wall_parking_maneuver.lot_look import LaneLook, slot_boxes  # 시험 대상
+from pinky_wall_parking_maneuver.lot_look import (  # 시험 대상
+    LaneLook,
+    RowLook,  # 서서 보기 (비교)
+    slot_boxes,
+)
 from pinky_wall_parking_maneuver.lot_map import load_lot  # 지도
-from pinky_wall_parking_maneuver.lot_rows import RowLook  # 서서 보기 (비교)
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체 크기
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # 자세
 
@@ -169,3 +172,14 @@ def test_both_rows_free_take_the_slot_reached_first():
     d = center({'N': {'N2': 'free'}, 'PAR': {'A': 'free'}})
     drive_lane(d)
     assert pick(d)['choice'] == 'PAR'  # N2 앞 선 0.90 은 A 뒤
+
+
+def test_weak_return_in_a_slot_is_unseen_not_free():
+    look = LaneLook(ObsParams())
+    look_along(look, ['N2'], [1.85])  # N2 비어 보임
+    assert look.states(LOT, 'N', to_odom, math.pi)['N2'] == 'free'
+    robot = to_odom((1.85, LOT.start[1], math.pi))
+    parked = [np.array(to_odom((*h, 0.0))[:2]) for h in heads([])]  # N2 에도 차
+    for k, want in ((1, 'unseen'), (2, 'unseen'), (3, 'taken')):  # 스침 각: 1~2 장만
+        look.update(scan(np.array(robot[:2]), parked), robot, robot[:2], 0.0)
+        assert look.states(LOT, 'N', to_odom, math.pi)['N2'] == want, k
