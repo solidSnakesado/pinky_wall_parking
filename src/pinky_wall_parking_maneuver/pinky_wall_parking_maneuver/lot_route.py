@@ -29,14 +29,41 @@ from pinky_wall_parking_maneuver.lot_map import (
     travel,  # 진행 방향
 )
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체 크기
+from pinky_wall_parking_maneuver.pose_math import relative  # 출발 기준 목표
+
+NOISE = 1e-9  # 부동소수 잡음 (m, rad): 이보다 작은 옆·각도 차이는 0 (forward)
 
 
 def forward(odom, goal, cp):
     """Return the gears from odom to goal (both odom frame) if all go forward, else
     None.
+
+    Planned from odom as the origin: rsplan tests its straight candidate with t >= 0
+    and v >= 0 and no slack, so a goal straight ahead lost it to float noise (about 3 %
+    of straight goals: a 5 piece back-and-forth path, 12-15 center_weak N7_exit_2,
+    P1_f_1). Side and angle offsets below NOISE are that noise and set to zero.
     """
-    gears = plan(odom, goal, cp, final_dir=1)
-    return gears if gears and all(d == 1 for _, d in gears) else None
+    x, y, a = relative(odom, goal)
+    a = math.remainder(a, 2 * math.pi)
+    if abs(y) < NOISE and abs(a) < NOISE:  # 똑바로 앞 = 잡음 지움
+        y = a = 0.0
+    gears = plan((0.0, 0.0, 0.0), (x, y, a), cp, final_dir=1)
+    if not gears or any(d != 1 for _, d in gears):
+        return None
+    c, s = math.cos(odom[2]), math.sin(odom[2])
+    return [
+        (
+            np.column_stack(
+                (
+                    odom[0] + c * g[:, 0] - s * g[:, 1],
+                    odom[1] + s * g[:, 0] + c * g[:, 1],
+                    odom[2] + g[:, 2],
+                )
+            ),
+            d,
+        )
+        for g, d in gears
+    ]
 
 
 def at_speed(cp, v):
