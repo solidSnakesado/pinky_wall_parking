@@ -6,7 +6,8 @@
       확정하면 perp_park 에 칸을 넘긴다 (perp_park/goal_*). 이 노드는 cmd_vel 을 내지 않음 (주행·앞 감시·줄 끝
       = lot_drive). 계산은 perp_search_core, 센서 입력은 search_inputs (평행 탐색과 같은 코드).
       넘긴 뒤 주차가 끝날 때까지 영상을 계속 보며 가까이서 다시 잰 칸을 perp_park/goal_fix 로 보낸다
-      (perp_track; 주차 노드가 기어 바꿀 때 남은 경로를 고침).
+      (perp_track; 주차 노드가 기어 바꿀 때 남은 경로를 고침). 후면 (entry_gear < 0) 은 넘기기 전에 칸에 더
+      다가가며 다시 잰 값으로 넘김 (perp_near, 단계 NEAR).
 - 토픽·서비스 이름은 노드 이름으로 시작 (기본 perp_search; 줄 선택 룰은 줄마다 perp_search_<줄> 로 띄움)
 - 구독 : odom, scan, camera/image_raw (또는 compressed), perp_search/frame (String JSON
   [x, y, yaw] odom: 다음 탐색의 기준 자세 = 탐색 선. 로봇이 아직 선 방향이 아닐 때 lot_drive 가 보냄),
@@ -19,13 +20,12 @@
     DONE / END (confirm_run.Hold). 탐색 중이 아니면 실패로 답함)
 - 파라미터: image_topic, compressed, image_period, min_scans, laser_yaw_offset_deg,
   near_correction, slot_depth, slot_width (표준 직각 칸), slot_side (+1 진행 오른쪽 /
-  -1 왼쪽), confirm_k, confirm_tol, camera_file
+  -1 왼쪽), confirm_k, confirm_tol, camera_file, entry_gear (주차 진입 기어, 기본 +1 = 전면)
 실행: lot_sim.launch.py (park_type front / rear, perp_search:=true) 가 띄움
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import json  # 기록
-from collections import deque  # odom 기록
 
 # --- ROS 2 -------------------------------------------------------------------------
 from cv_bridge import CvBridge  # 영상 변환
@@ -40,6 +40,7 @@ from tf2_ros import Buffer, TransformListener  # 라이다 장착 자세
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.fusion_params import FusionParams  # 허용 값
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 내 차체
+from pinky_wall_parking_maneuver.perp_near import PerpNear  # 후면: 넘기기 전 다시 재기
 from pinky_wall_parking_maneuver.perp_search_core import PerpSearchCore
 from pinky_wall_parking_maneuver.perp_track import PerpTrack  # 넘긴 뒤 다시 재기
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # 자세
@@ -58,18 +59,20 @@ PARAMS = (
     ('slot_depth', 0.18),
     ('slot_width', 0.15),
     ('slot_side', 1),
+    ('entry_gear', 1),
     *((n, DEFAULTS[n]) for n in ('confirm_k', 'confirm_tol', 'camera_file')),
 )
 
 
-class PerpSearchNode(PerpTrack, SearchInputs, Node):
+class PerpSearchNode(PerpNear, PerpTrack, SearchInputs, Node):
     def __init__(self):
         super().__init__('perp_search')
         self.p = p = {n: self.declare_parameter(n, v).value for n, v in PARAMS}
         self.fp, self.op, self.bridge = FusionParams(), ObsParams(), CvBridge()
         self.phase, self.odom, self.lidar, self.start, self.core = 'IDLE', *[None] * 4
         self.frame, name = None, self.get_name()  # 받은 기준 자세, 토픽 앞 이름
-        self.img_t, self.hist, self.cmd = -1e9, deque(maxlen=600), (0.0, 0.0)
+        self.cmd = (0.0, 0.0)
+        self.setup_inputs()  # odom 기록, 영상 줄 (search_inputs)
         self.buf = Buffer()
         self.tfl = TransformListener(self.buf, self)
         self.sender = GoalSender(self, 'perp_park')
@@ -86,6 +89,7 @@ class PerpSearchNode(PerpTrack, SearchInputs, Node):
             p['image_topic'],
             self.on_image,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE),
+            callback_group=self.img_group,  # 실행 줄 1 개면 그룹은 순서에 영향 없음
         )
         self.create_service(Trigger, f'{name}/start', self.on_start)
         self.create_service(Trigger, f'{name}/stop', self.on_stop)
@@ -122,9 +126,11 @@ class PerpSearchNode(PerpTrack, SearchInputs, Node):
         self.frame = tuple(float(v) for v in json.loads(msg.data))
 
     def on_stop(self, request, response):
-        live = self.phase in ('CRUISE', 'STOP', 'DONE')  # 탐색 중이거나 이미 확정
-        if self.phase == 'CRUISE' and self.core.stop('stopped: row end on the map'):
-            self.fail(self.core.end, 'END')  # 확정 중이면 다음 영상들이 정함 (on_timer)
+        live = self.phase in ('CRUISE', 'STOP', 'NEAR', 'DONE')  # 탐색 중 / 확정
+        with self.lock:  # 영상 줄이 확정 판단 중이면 끝난 뒤
+            self.near_stop()  # 후면 다시 재는 중이면 지금 칸으로 넘김 (perp_near)
+            if self.phase == 'CRUISE' and self.core.stop('stopped: row end on the map'):
+                self.fail(self.core.end, 'END')  # 확정 중이면 다음 영상들이 정함
         response.success, response.message = live, self.phase  # 아니면 답할 기록 없음
         return response
 
@@ -134,10 +140,14 @@ class PerpSearchNode(PerpTrack, SearchInputs, Node):
         self.set_phase(phase)
 
     def on_timer(self):
-        if self.phase == 'STOP':  # 확정 = 넘기기 (멈춤 대기는 perp_park settle)
-            self.handoff()
-        elif self.phase == 'CRUISE' and self.core.end:  # 미뤘던 줄 끝
-            self.fail(self.core.end, 'END')
+        act = self.phase == 'STOP' or (self.phase == 'CRUISE' and self.core.end)
+        if not act:
+            return  # 매 주기 보고, 바꿀 때만 lock (영상 줄이 바꾸는 중이면 그 장 뒤)
+        with self.lock:
+            if self.phase == 'STOP':  # 확정 = 넘기기 (멈춤 대기는 perp_park)
+                self.confirmed()  # 후면은 먼저 다가가며 다시 잼 (perp_near)
+            elif self.phase == 'CRUISE' and self.core.end:  # 미뤘던 줄 끝
+                self.fail(self.core.end, 'END')
 
     def set_phase(self, phase, **extra):
         self.phase = phase
@@ -155,6 +165,7 @@ class PerpSearchNode(PerpTrack, SearchInputs, Node):
             'event': event,
             'phase': self.phase,
             'robot': [round(v, 4) for v in robot],
+            'img': img and round(img, 3),  # 영상 찍힌 시각 (처리 지연 = t - img)
             'lines': len(lines),
             'end': self.core.end,
             **self.core.last,
@@ -164,8 +175,9 @@ class PerpSearchNode(PerpTrack, SearchInputs, Node):
         }
         self.dbg_pub.publish(String(data=json.dumps(rec)))
 
-    def handoff(self):
-        (rx, ry, ryaw), size, occ = self.core.goal()
+    def handoff(self, fix=None):
+        pose, size, occ = self.core.goal()
+        rx, ry, ryaw = fix or pose  # fix = 가까이서 다시 잰 칸 (perp_near)
         cx, cy, yaw = compose(self.start, (rx, ry, ryaw))  # 출발 기준 -> odom
         occ = [compose(self.start, (*q, 0.0))[:2] for q in occ]
         self.sent = self.get_clock().now().to_msg()  # 다시 잰 칸도 이 시각으로 보냄
@@ -174,11 +186,11 @@ class PerpSearchNode(PerpTrack, SearchInputs, Node):
             f'goal perp slot ({cx:.3f}, {cy:.3f}), from start ({rx:.3f}, {ry:.3f}), '
             f'{size[0]:.3f} x {size[1]:.3f} m, occ {len(occ)}'
         )
-        goal = {'start': [round(rx, 4), round(ry, 4)], 'odom': [cx, cy, yaw]}
+        goal = {'start': [rx, ry], 'odom': [cx, cy, yaw], 'confirmed': pose[:2]}
         self.set_phase(
             'DONE', goal={k: [round(v, 4) for v in g] for k, g in goal.items()}
         )
 
 
 def main(args=None):
-    run(PerpSearchNode, args)
+    run(PerpSearchNode, args)  # 실행 줄 1 개 (search_inputs 머리말)

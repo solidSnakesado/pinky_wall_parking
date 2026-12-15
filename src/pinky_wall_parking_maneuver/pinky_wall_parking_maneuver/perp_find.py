@@ -19,9 +19,11 @@
          쪽) 으로 칸 폭만큼 떨어진 선을 못 봤고, 그 사이에 본 선이 없고, 그 자리를 선 없는 바닥으로 본 적이
          없고 (clear), 그 앞 칸에 라이다 물체가 있으면 (가린 물체) 그 자리에 선이 있다고 보고 후보로 냄.
          빈 칸 판정은 4 와 같음. 가린 물체가 없으면 채우지 않음 (줄 시작 앞 빈 바닥은 칸이 아님)
-      6. 입구 선 (entrance): 후보의 입구 평균. 후보가 없으면 입구 끝 앞이 선 없는 바닥으로 보인 (clear,
-         끝이 물체에 덮이지 않음) 나눔 선의 입구 끝 평균 = 후보가 생기기 전에도 옆 거리를 맞춤.
-         한계: 나눔 선이 모두 가려진 구간 (칸이 연달아 참) 에서는 입구 선이 없어 odom 그대로
+      6. 입구 선 (entrance): 입구 끝 앞 (차로 쪽) 이 선 없는 바닥으로 보인 (clear = 끝이 진짜 끝) 나눔 선의
+         입구 끝 평균. 후보가 있어도 같음: 후보 입구 (q0) 는 선의 차로 쪽 일부를 못 보면 안쪽으로 밀림
+         (12-15 젯슨 rear_1: 44 mm 조각의 끝을 입구로 써 70 mm 안쪽 -> 탐색 주행이 칸 쪽으로 붙어 입구 52 mm
+         에서 멈춤 -> 주차 계획 출발이 옆 칸 금지 상자에 닿아 실패). clear 가 없으면 예전처럼 후보 입구 평균.
+         한계: 끝이 보인 나눔 선이 없는 장은 입구 선이 없어 앞 장의 선 그대로 (lot_seen.keep_entrance)
 좌표: 탐색 출발 기준 m, rad
 실행: 라이브러리 (perp_search_core, test_perp_search, test_perp_hidden)
 """
@@ -117,13 +119,14 @@ def find_perp(lines, side, width, depth, fp, occ=None, seen=None, clear=None):
 
 def entrance(lines, cands, side, fp, clear=None):
     """Return the slot entrance line (x, y, yaw) in the search frame, or None: yaw =
-    across the dividers (their mean direction, travel +x side), point = the candidates'
-    entrances (q0, the closer divider end of each pair); without candidates the
-    dividers whose entrance end is a seen end (clear, file header 6). Used to keep the
-    search drive at the lane-keep offset from it (lot_drive).
+    across the dividers (their mean direction, travel +x side), point = the entrance
+    ends of the dividers whose end is a seen end (clear, file header 6); without clear
+    the candidates' entrances (q0). Used to keep the search drive at the lane-keep
+    offset from it (lot_drive).
     """
-    pts = [(c.cx, c.q0) for c in cands]
-    if not pts and clear is not None:
+    if clear is None:
+        pts = [(c.cx, c.q0) for c in cands]
+    else:
         pts = [
             (x, q0)
             for x, q0, _ in dividers(lines, side, fp)
