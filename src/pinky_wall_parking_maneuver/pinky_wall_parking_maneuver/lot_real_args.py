@@ -10,6 +10,9 @@
   평행 탐색 + 평행 주차. 순서가 주차장 길과 안 맞으면 launch 시작 때 오류 (lot_rows.plan_rows)
 - speed (속도 배율, 기본 1 = 그대로): 주행하는 노드의 속도 파라미터에 기본값 x 배율 (speed_scale),
   park_speed (칸에 넣는 주차 주행만의 배율, 비우면 speed 와 같음)
+- 화살표 주행 (시뮬 lot_sim 과 같은 스위치): entry_back (출발 = 입구 화살표 꼬리 뒤 m, 지도도 이 값으로
+  읽음), arrows (true = 바닥 화살표 보기 노드, fix = 입구 화살표로 지도 자세도 고침), center (차로 가운데를
+  달리며 라이다로 줄 고르기, 줄 순서 검사도 이 값). 화살표 노드는 탐색 노드와 같은 핑키 압축 영상·카메라 파일
 - 시뮬과 달리 평가 (정답 칸) 와 출발 흔들기가 없음. 출발 = 지도 start 에 손으로 놓은 자리
 실행: 라이브러리 (lot_real.launch.py, test_lot_real_args)
 """
@@ -18,6 +21,7 @@
 from pinky_wall_parking_maneuver.lot_rows import plan_rows  # 줄 순서 검사
 from pinky_wall_parking_maneuver.lot_sim_args import GEARS  # 직각 진입 기어
 from pinky_wall_parking_maneuver.lot_sim_rows import (
+    arrow_nodes,  # 바닥 화살표 보기
     par_nodes,  # 평행 탐색 + 평행 주차
     perp_park,  # 직각 주차
     search_node,  # 직각 탐색
@@ -30,7 +34,13 @@ from pinky_wall_parking_maneuver.speed_scale import (
 
 ONE_ROW = 'PAR'  # rows 를 비웠을 때 lot_drive_node 가 보는 평행 줄
 IMAGE_TOPIC = 'camera/image_raw/compressed'  # 핑키 카메라 (camera_ros, 압축)
-SEARCH = ('slot_search_node', 'perp_search_node')  # 카메라를 쓰는 노드
+SEARCH = ('slot_search_node', 'perp_search_node', 'lot_arrow_node')  # 카메라 노드
+SWITCH = {'entry_back': '0.0', 'arrows': 'false', 'center': 'false'}  # 화살표 주행 기본
+
+
+def switches(arg):
+    """Return the arrow drive switches of the launch args (missing = off)."""
+    return {n: arg.get(n) or v for n, v in SWITCH.items()}
 
 
 def real_nodes(lot, arg, cam_file, yaw_off):
@@ -38,11 +48,13 @@ def real_nodes(lot, arg, cam_file, yaw_off):
     without rows) for the real lot: arg = launch arguments, cam_file = camera YAML path,
     yaw_off = lidar yaw offset (deg).
     """
+    sw = switches(arg)
+    center = sw['center'].lower() == 'true'
     rows = split(arg['rows'])
     perp = [n for n in rows if n in lot.perp]
     par = [n for n in rows if n in lot.rows] if rows else [ONE_ROW]
     if rows:
-        plan_rows(lot, rows)  # 순서가 길과 안 맞으면 여기서 오류
+        plan_rows(lot, rows, center)  # 순서가 길과 안 맞으면 여기서 오류 (시뮬과 같음)
     if perp and arg['park_type'] not in GEARS:
         raise ValueError(f'rows {rows}: park_type must be one of {sorted(GEARS)}')
     gear = GEARS.get(arg['park_type'], 1)  # 직각 진입 기어 (후면 = 넘기기 전 다시 재기)
@@ -53,6 +65,7 @@ def real_nodes(lot, arg, cam_file, yaw_off):
         specs.append(perp_park(lot, arg, perp[0], yaw_off, True))
     if par:
         specs += par_nodes(lot, arg, par[0], yaw_off, True)
+    specs += arrow_nodes(sw, yaw_off, True)
     scale, park = scales(arg)  # 전체 배율, 주차 주행 배율 (1 = 노드 기본값)
     image = {'compressed': True, 'image_topic': IMAGE_TOPIC, 'camera_file': cam_file}
     nodes = [
@@ -72,6 +85,9 @@ def real_nodes(lot, arg, cam_file, yaw_off):
         'use_sim_time': False,
         'park_type': arg['park_type'] if rows else 'parallel',
         'lead_max': float(arg['lead_max']),
+        'entry_back': float(sw['entry_back']),
+        'arrow_fix': sw['arrows'].lower() == 'fix',
+        'center': center,
         'laser_yaw_offset_deg': yaw_off,
         'near_correction': True,
         **speed_params('lot_drive_node', scale),
