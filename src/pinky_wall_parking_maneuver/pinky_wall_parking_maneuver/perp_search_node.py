@@ -72,7 +72,7 @@ class PerpSearchNode(PerpNear, PerpTrack, SearchInputs, Node):
         self.phase, self.odom, self.lidar, self.start, self.core = 'IDLE', *[None] * 4
         self.frame, name = None, self.get_name()  # 받은 기준 자세, 토픽 앞 이름
         self.cmd = (0.0, 0.0)
-        self.setup_inputs()  # odom 기록, 기다리는 스캔, 영상 줄 (search_inputs)
+        self.setup_inputs()  # odom 기록, 영상 줄 (search_inputs)
         self.buf = Buffer()
         self.tfl = TransformListener(self.buf, self)
         self.sender = GoalSender(self, 'perp_park')
@@ -89,7 +89,7 @@ class PerpSearchNode(PerpNear, PerpTrack, SearchInputs, Node):
             p['image_topic'],
             self.on_image,
             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE),
-            callback_group=self.img_group,  # 영상 처리 중에도 odom·스캔을 받음
+            callback_group=self.img_group,  # 실행 줄 1 개면 그룹은 순서에 영향 없음
         )
         self.create_service(Trigger, f'{name}/start', self.on_start)
         self.create_service(Trigger, f'{name}/stop', self.on_stop)
@@ -140,10 +140,13 @@ class PerpSearchNode(PerpNear, PerpTrack, SearchInputs, Node):
         self.set_phase(phase)
 
     def on_timer(self):
-        with self.unless_busy() as free:  # 영상 처리 중이면 다음 주기
-            if free and self.phase == 'STOP':  # 확정 = 넘기기 (멈춤 대기는 perp_park)
+        act = self.phase == 'STOP' or (self.phase == 'CRUISE' and self.core.end)
+        if not act:
+            return  # 매 주기 보고, 바꿀 때만 lock (영상 줄이 바꾸는 중이면 그 장 뒤)
+        with self.lock:
+            if self.phase == 'STOP':  # 확정 = 넘기기 (멈춤 대기는 perp_park)
                 self.confirmed()  # 후면은 먼저 다가가며 다시 잼 (perp_near)
-            elif free and self.phase == 'CRUISE' and self.core.end:  # 미뤘던 줄 끝
+            elif self.phase == 'CRUISE' and self.core.end:  # 미뤘던 줄 끝
                 self.fail(self.core.end, 'END')
 
     def set_phase(self, phase, **extra):
@@ -190,4 +193,4 @@ class PerpSearchNode(PerpNear, PerpTrack, SearchInputs, Node):
 
 
 def main(args=None):
-    run(PerpSearchNode, args, threads=2)  # 영상 줄 + 센서 줄 (search_inputs)
+    run(PerpSearchNode, args)  # 실행 줄 1 개 (search_inputs 머리말)
