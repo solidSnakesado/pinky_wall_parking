@@ -36,7 +36,10 @@ ARG = {
     'tol_x': '',
     'line_margin': '0.006',
 }  # lot_real.launch.py 기본 인자
-CAM, YAW = '/cam.yaml', -2.2
+CAM = str(
+    Path(__file__).parents[2] / 'pinky_wall_parking_vision/config/camera_pinky1.yaml'
+)
+YAW = -2.2
 
 
 def test_without_rows_only_the_parallel_row_runs_with_map_values():

@@ -7,6 +7,7 @@
         지도 화살표보다 앞 +, 오른쪽, 시계 방향으로 벗어나 보임 (로봇 오차와 크기 같고 부호 반대)
       - 지도에 없는 자리의 화살표 모양 (가짜), 방향이 직각인 것은 짝 없음 (arrow None) 으로 기록
       - 출발 전에는 기록하지 않음
+      - 늦게 온 화살표 기록은 지금 주행 자세 (pose) 를 덮지 않고 본 때 자세를 at 으로 남김
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
         src/pinky_wall_parking_maneuver/test/test_lot_arrow.py
 """
@@ -103,3 +104,14 @@ def test_seen_arrow_is_recorded_in_map_coordinates():
     rec = d.see_arrow(to_odom(tail), to_odom(head), ODOM0)
     assert rec['arrow'] == 'exit'
     assert np.allclose(rec['seen'], [tail, head], atol=1e-3)
+
+
+def test_late_arrow_record_keeps_the_drive_pose():
+    d, to_odom = started()
+    now = d.to_odom((LOT.start[0] - 0.1, LOT.start[1], LOT.start[2]))
+    d.step(now, 1.0)  # 지금 자세 = 0.1 m 간 자리
+    pose = d.pose
+    tail, head = known_arrows(LOT)['entry']
+    rec = d.see_arrow(to_odom(tail), to_odom(head), ODOM0)  # 출발 때 찍은 영상 (늦게)
+    assert d.pose == pose  # 늦은 기록이 지금 자세를 덮지 않음
+    assert rec['at'] == pytest.approx(list(LOT.start), abs=1e-3)  # 본 때 자세

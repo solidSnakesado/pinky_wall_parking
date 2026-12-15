@@ -15,7 +15,8 @@
       차로 가운데 주행 (use_center) 을 켜면 입구 차로와 U 턴 뒤 차로의 줄을 달리며 라이다로 고름
       (lot_center, lot_lower).
       화살표로 고치기 (use_arrows) 를 켜면 출발 뒤 먼저 입구 화살표 쪽으로 곧게 가며 (ENTER, arrow_wait) 그
-      화살표로 지도 자세를 고친 다음 위 순서를 시작 (lot_arrow).
+      화살표로 지도 자세를 고친 다음 위 순서를 시작 (lot_arrow). U 턴 꺾음 화살표로도 꺾기 전에 고침
+      (lot_arrow_turn).
       어디서든 자식 노드 실패 = FAIL. 지도 길 (ENTER, UTURN, TO_EXIT) 은 이 노드가 달리고, 앞에 물체가
       있다고 노드가 알리면 (blocked) 멈췄다가 비켜지면 다시 감
 방법: docs/lot_drive.md, 길 계산은 lot_route.
@@ -24,12 +25,14 @@
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_arrow import LotArrow  # 본 바닥 화살표
+from pinky_wall_parking_maneuver.lot_arrow_turn import LotArrowTurn  # 꺾기 전 고치기
 from pinky_wall_parking_maneuver.lot_base import (
     DRIVES,  # 지도 길 상태
     LotBase,  # 좌표, 기록, 구간 시작
     rnd,  # 기록용 반올림
 )
 from pinky_wall_parking_maneuver.lot_center import LotCenter  # 차로 가운데 주행
+from pinky_wall_parking_maneuver.lot_gentle import gentle  # 가장 완만한 줄 옮김
 from pinky_wall_parking_maneuver.lot_lower import LotLower  # U 턴 뒤 차로 고르기
 from pinky_wall_parking_maneuver.lot_route import (
     exit_goal,  # 출구 자세
@@ -41,7 +44,7 @@ from pinky_wall_parking_maneuver.lot_uturn import LotUturn  # 줄 끝 -> U 턴 �
 SEARCHES = {'PAR_SEARCH': 'PAR_PARK', 'PERP_SEARCH': 'PERP_PARK'}  # 탐색 -> 주차 상태
 
 
-class LotDrive(LotArrow, LotCenter, LotLower, LotUturn, LotBase):
+class LotDrive(LotArrow, LotArrowTurn, LotCenter, LotLower, LotUturn, LotBase):
     """Parking-lot drive sequence (state machine inputs)."""
 
     # --- 입력 ---------------------------------------------------------------------
@@ -88,8 +91,10 @@ class LotDrive(LotArrow, LotCenter, LotLower, LotUturn, LotBase):
             )
         self.lane_enter(odom)
 
-    def lane_enter(self, odom):
-        """Start the lane change onto the parallel row search start (ENTER)."""
+    def lane_enter(self, odom, at=None):
+        """Start the lane change onto the parallel row search start (ENTER), before
+        the divider at station at (None = the first, lot_center: the picked slot).
+        """
         gears, lead, goal = lane_change(
             odom,
             self.pose,
@@ -98,7 +103,10 @@ class LotDrive(LotArrow, LotCenter, LotLower, LotUturn, LotBase):
             self.offset,
             self.lead_max,
             self.cp,
+            at,
         )
+        if gears:  # 닿는 목표 = 가장 완만한 길로 (lot_gentle)
+            gears = gentle(odom, self.to_odom(goal), self.cp)
         self.drive('ENTER', 'enter', gears, goal or self.pose, lead=rnd(lead))
 
     def step(self, odom, t):
@@ -113,6 +121,8 @@ class LotDrive(LotArrow, LotCenter, LotLower, LotUturn, LotBase):
         keep = self.state == 'PERP_SEARCH' and self.keep and self.joined(odom)
         v, w = (self.keep_step(odom) or (0.0, 0.0)) if keep else self.follow.step(odom)
         if self.wait_done(odom):  # 입구 화살표로 고쳤거나 못 본 채 구간 끝: 이제 출발
+            return 0.0, 0.0
+        if self.turn_step(odom):  # 꺾음 화살표로 고쳤거나 못 본 채 다가가기 끝: 꺾음
             return 0.0, 0.0
         if self.lane is not None and self.center_step(odom):  # 줄로 옮김 / 차로 끝
             return 0.0, 0.0

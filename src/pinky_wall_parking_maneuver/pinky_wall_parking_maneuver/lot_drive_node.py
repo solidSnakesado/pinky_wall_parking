@@ -11,6 +11,8 @@
   JSON, 판단 기록 = 학습 데이터), 직각 탐색 기준 자세 (lot_links)
 - 구독 (화살표): lot_arrow/seen (lot_arrow_node 가 본 바닥 화살표, 없으면 안 씀) -> 지도 화살표와 짝·오차 기록
   arrow_fix 면 출발 뒤 입구 화살표로 지도 자세를 고치고 줄로 감 (lot_arrow)
+- 오래된 입력: odom·스캔 나이 x 속도가 guard_gap 을 넘으면 멈춤 (lot_stale, 기록 stale_wait / stale_clear)
+- 늦은 odom: 찍힌 시각부터 보낸 명령으로 지금 자리까지 앞당겨 판단 (lot_predict)
 - 서비스: lot_drive/start (Trigger, 로봇이 지도 출발 자세에 있다고 보고 시작). 부르는 서비스 = lot_links
 - 파라미터: rows (줄 선택 룰, 예 N,PAR,P: 볼 줄과 순서, 줄마다 perp_search_<줄>/start 를 부름,
   lot_rows), map_file (lot_map 지도 YAML 경로), park_type (parallel / front / rear),
@@ -42,6 +44,8 @@ from pinky_wall_parking_maneuver.lot_guard import LotGuard  # 지도 길 앞 감
 from pinky_wall_parking_maneuver.lot_links import LotLinks  # 탐색·주차 노드 연결
 from pinky_wall_parking_maneuver.lot_map import load_lot  # 지도
 from pinky_wall_parking_maneuver.lot_perp import row_of  # 칸 -> 직각 줄
+from pinky_wall_parking_maneuver.lot_predict import CmdLog  # 늦은 odom 앞당기기
+from pinky_wall_parking_maneuver.lot_stale import blind_stop  # 오래된 입력이면 멈춤
 from pinky_wall_parking_maneuver.pose_math import (
     stamp,  # 메시지 시각
     yaw_of,  # 쿼터니언 -> yaw
@@ -89,9 +93,12 @@ class LotDriveNode(LotGuard, LotLinks, Node):
         if p['arrow_fix']:  # 화살표 확정 = 탐색의 칸 확정과 같은 장 수·허용 오차
             self.drive.use_arrows(DEFAULTS['confirm_k'], DEFAULTS['confirm_tol'])
         # odom, 발행한 기록 수, 명령 중
-        self.odom = None
-        self.sent = 0
-        self.driving = False
+        self.odom, self.odom_t, self.stale = (
+            None,
+            None,
+            None,
+        )  # odom, 찍힌 시각, 멈춤 글
+        self.sent, self.driving, self.cmds = 0, False, CmdLog()  # 보낸 명령 기록
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
         self.state_pub = self.create_publisher(String, 'lot_drive/state', 10)
         self.dbg_pub = self.create_publisher(
@@ -117,7 +124,8 @@ class LotDriveNode(LotGuard, LotLinks, Node):
             msg.pose.pose.position.y,
             yaw_of(msg.pose.pose.orientation),
         )
-        self.hist.append((stamp(msg), *self.odom))  # 스캔 시각 자세용
+        self.odom_t = stamp(msg)
+        self.hist.append((self.odom_t, *self.odom))  # 스캔 시각 자세용
 
     def on_arrow(self, msg):
         rec = json.loads(msg.data)  # 본 바닥 화살표 (lot_arrow_node, odom 좌표)
@@ -137,14 +145,31 @@ class LotDriveNode(LotGuard, LotLinks, Node):
     def on_timer(self):
         if self.odom is None:
             return
-        cmd = self.drive.step(self.odom, self.now())
+        now = self.now()
+        cmd = self.drive.step(self.cmds.now_pose(self.odom, self.odom_t, now), now)
         if cmd is not None:
+            cmd = self.fresh(cmd)
             self.cmd_pub.publish(twist(*cmd))
         elif self.driving:  # 내 구간이 끝나면 한 번 정지
             self.cmd_pub.publish(twist(0.0, 0.0))
+        self.cmds.sent(now, *(cmd or (0.0, 0.0)))  # 다른 노드가 몰 때 = 모름 (0)
         self.driving = cmd is not None
+        self.cmd = cmd or (0.0, 0.0)  # 앞 감시가 보는 지금 명령 (lot_guard)
         self.send_links()
         self.flush()
+
+    def fresh(self, cmd):
+        """Return cmd, or a stop while the odom or scan is too old (lot_stale); record
+        the wait and the go.
+        """
+        if not cmd[0]:  # 서 있음: 안 보고 갈 거리 없음 (기록 그대로)
+            return cmd
+        stamps = {'odom': self.odom_t, 'scan': self.scan_t}
+        why = blind_stop(cmd[0], self.now(), stamps, self.g['guard_gap'])
+        if bool(why) != bool(self.stale):
+            self.drive.record('stale_wait' if why else 'stale_clear', reason=why)
+        self.stale = why
+        return (0.0, 0.0) if why else cmd
 
     def flush(self):
         """Publish new records on lot_drive/debug, each with its state on

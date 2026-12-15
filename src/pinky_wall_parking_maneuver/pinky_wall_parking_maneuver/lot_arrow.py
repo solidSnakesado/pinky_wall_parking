@@ -7,7 +7,7 @@
       지금 믿는 자세의 오차 (앞뒤, 옆, 방향) 가 나온다. 주차선과 달리 머리 끝이 있어 앞뒤도 나옴. ROS 미사용.
       (LotDrive 가 상속하는 부분) 입구에서는 그 오차로 지도 자세를 고친다 (use_arrows 로 켬):
       경로는 계산할 때의 자세 기준이라 달리는 도중에 고치면 남은 경로가 틀어짐 -> 줄로 가는 경로를 계산하기 전에
-      입구 화살표 쪽으로 탐색 속도로 곧게 가며 보고, 고친 자리에서 경로를 계산. 다른 화살표는 기록만.
+      입구 화살표 쪽으로 탐색 속도로 곧게 가며 보고, 고친 자리에서 경로를 계산.
 방법: 1. 지도 화살표 = 입구, U 턴 (머리 달린 토막), 출구 선 (lot_map.Lot 의 entry, uturn, out).
       2. 본 화살표 (odom 좌표의 꼬리, 머리) 를 지금 믿는 지도 자세로 옮기고, 머리 끝이 가장 가까운 지도 화살표와 짝.
          짝 조건 = 헷갈릴 수 없는 범위: 머리 사이 거리 < 지도 화살표 머리끼리 가장 가까운 거리의 절반,
@@ -18,6 +18,7 @@
          짝지어진 최근 k 장의 머리 오차가 모두 평균에서 tol 안이면 (탐색의 칸 확정과 같은 규칙·같은 값) 확정:
          본 화살표 (평균) 가 지도 화살표에 겹치도록 지도 자세를 통째로 옮기고 돌림 -> 그 자리에서 출발 (depart).
          꼬리까지 확정 못 하면 (꼬리에서는 머리가 카메라 바로 밑이라 더 볼 수 없음) 고치지 않고 출발.
+      5. U 턴 꺾음 화살표도 같은 규칙으로 꺾기 전에 고침 (lot_arrow_turn). 출구 화살표는 기록만.
 실행: 라이브러리 (lot_drive, test_lot_arrow, test_lot_arrow_fix)
 """
 
@@ -151,17 +152,24 @@ class LotArrow:
         the map anchor so that the seen arrow lies on the map arrow; record it.
         """
         self.hits.append(err)
-        mean = settled(self.hits, *self.fix)
+        self.fixed = self.settle_fix(name, self.hits) is not None
+
+    def settle_fix(self, name, hits):
+        """If hits of map arrow name settled (k within tol), move the map anchor so
+        that the seen arrow lies on it, record arrow_fix and return the mean error;
+        else None (also lot_arrow_turn).
+        """
+        mean = settled(hits, *self.fix)
         if mean is None:
-            return
+            return None
         self.start = refit(self.start, known_arrows(self.lot)[name], mean)
-        self.fixed = True
         self.record(
             'arrow_fix',
             arrow=name,
             rule=f'map pose from the arrow seen {self.fix[0]} times',
             err=[round(mean[0], 4), round(mean[1], 4), round(math.degrees(mean[2]), 2)],
         )
+        return mean
 
     def see_arrow(self, tail, head, odom):
         """One arrow seen by the camera, tail and head (x, y) in odom, at the robot
@@ -170,12 +178,12 @@ class LotArrow:
         """
         if self.odom0 is None:  # 출발 전: 지도 자세 없음
             return None
-        self.pose = self.to_map(odom)
         seen = np.array([self.to_map((*p, 0.0))[:2] for p in (tail, head)])
         name, err = match(seen, known_arrows(self.lot))
         self.record(
             'arrow_seen',
             arrow=name,
+            at=[round(float(v), 4) for v in self.to_map(odom)],  # 본 때 지도 자세
             seen=[[round(float(v), 4) for v in p] for p in seen],
             err=err
             and [round(err[0], 4), round(err[1], 4), round(math.degrees(err[2]), 2)],
@@ -183,4 +191,6 @@ class LotArrow:
         rec = self.records[-1]
         if self.wait is not None and name == 'entry' and not self.fixed:
             self.fix_on(name, err)
+        elif name and name != 'entry':
+            self.turn_on(name, err)  # U 턴·출구 화살표로 고치기 (lot_arrow_turn)
         return rec

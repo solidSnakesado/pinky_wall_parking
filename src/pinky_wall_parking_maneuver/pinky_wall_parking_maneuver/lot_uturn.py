@@ -5,6 +5,7 @@
 역할: LotDrive (lot_drive.py) 가 상속하는 부분. 줄에 빈 칸이 없을 때 출구 차로면 끝 (EXITED), 아니면 지도의
       U 턴 화살표 선을 차례로 올라탄다 (UTURN). U 턴 뒤에 볼 줄이 있으면 마지막 화살표 대신 그 줄의 탐색 선에
       올라서며 탐색을 시작. 차로 가운데 주행 (use_center) 이면 마지막 구간을 라이다로 고름 (lot_lower).
+      화살표 고치기 (use_arrows) 를 켜면 줄 끝에서 첫 꺾음 화살표를 보며 더 감 (lot_arrow_turn).
       (lot_drive.py 에서 나눔, 파일 200 줄 규칙) ROS 미사용.
 실행: 라이브러리 (lot_drive)
 """
@@ -41,7 +42,7 @@ class LotUturn:
                 'rule': 'row full -> map exit route' if way else 'no exit route',
             },
         )
-        if way:
+        if way and not self.turn_approach(odom):  # 첫 꺾음 화살표를 보며 더 감
             self.next_leg(odom)
 
     def next_leg(self, odom):

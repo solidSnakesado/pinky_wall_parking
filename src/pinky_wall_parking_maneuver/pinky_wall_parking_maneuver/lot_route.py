@@ -76,18 +76,18 @@ def length(gears):
     return float(sum(np.hypot(*np.diff(g[:, :2], axis=0).T).sum() for g, _ in gears))
 
 
-def lane_change(odom, pose, to_odom, row, offset, lead_max, cp):
-    """Return (gears, lead, goal map pose) to the search start of row, the largest lead
-    <= lead_max reachable forward only, or (None, 0.0, None).
+def lane_change(odom, pose, to_odom, row, offset, lead_max, cp, at=None):
+    """Return (gears, lead, goal map pose) to the search start of row (before the
+    divider at station at, None = the first), the largest lead <= lead_max reachable
+    forward only, or (None, 0.0, None).
 
     pose: robot map pose, to_odom: map pose -> odom pose.
     """
     u = travel(row, pose[2])
-    ahead = stations(row, u)[0] - float(
-        u @ (np.array(pose[:2]) - row.lane[0])
-    )  # 첫 나눔 선까지 (차선 방향 m)
+    at = stations(row, u)[0] if at is None else at
+    ahead = at - float(u @ (np.array(pose[:2]) - row.lane[0]))  # 그 나눔 선까지 (m)
     for lead in np.arange(min(lead_max, ahead), 0.0, -cp.step):
-        goal = search_start(row, pose[2], offset, lead)
+        goal = search_start(row, pose[2], offset, lead, at)
         if gears := forward(odom, to_odom(goal), cp):
             return gears, float(lead), goal
     return None, 0.0, None

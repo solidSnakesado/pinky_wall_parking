@@ -13,9 +13,14 @@
 - 화살표 주행 (시뮬 lot_sim 과 같은 스위치): entry_back (출발 = 입구 화살표 꼬리 뒤 m, 지도도 이 값으로
   읽음), arrows (true = 바닥 화살표 보기 노드, fix = 입구 화살표로 지도 자세도 고침), center (차로 가운데를
   달리며 라이다로 줄 고르기, 줄 순서 검사도 이 값). 화살표 노드는 탐색 노드와 같은 핑키 압축 영상·카메라 파일
+- lot_drive 의 lead_min (평행 칸 앞 탐색 시작 최소 앞 거리) = 이 카메라 파일로 화살표·나눔 선을 믿는 거리
+  (ArrowEye.far, 탐색 노드의 나눔 선 거리와 같은 계산, 실물 약 0.355 m)
 - 시뮬과 달리 평가 (정답 칸) 와 출발 흔들기가 없음. 출발 = 지도 start 에 손으로 놓은 자리
 실행: 라이브러리 (lot_real.launch.py, test_lot_real_args)
 """
+
+# --- 외부 라이브러리 ---------------------------------------------------------------
+from pinky_wall_parking_vision.arrow_find import ArrowEye  # 카메라 믿을 거리
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_rows import plan_rows  # 줄 순서 검사
@@ -27,6 +32,7 @@ from pinky_wall_parking_maneuver.lot_sim_rows import (
     search_node,  # 직각 탐색
     split,  # rows 인자 -> 줄 이름들
 )
+from pinky_wall_parking_maneuver.search_params import DEFAULTS  # 확정 허용 오차
 from pinky_wall_parking_maneuver.speed_scale import (
     scales,  # 인자 -> 배율
     speed_params,  # 속도 파라미터
@@ -88,6 +94,7 @@ def real_nodes(lot, arg, cam_file, yaw_off):
         'entry_back': float(sw['entry_back']),
         'arrow_fix': sw['arrows'].lower() == 'fix',
         'center': center,
+        'lead_min': ArrowEye(cam_file, DEFAULTS['confirm_tol']).far,
         'laser_yaw_offset_deg': yaw_off,
         'near_correction': True,
         **speed_params('lot_drive_node', scale),

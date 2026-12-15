@@ -8,7 +8,9 @@
       lot_center, lot_lower).
       이 노드가 지도 길 (ENTER, UTURN, TO_EXIT) 을 달리는 동안 스캔을 찍힌 시각 자세로 점으로 바꿔,
       차체 앞 guard_gap 안에 물체가 있으면
-      LotDrive.block(글) (멈춰 기다림), 없으면 block(None) (다시 감).
+      LotDrive.block(글) (멈춰 기다림), 없으면 block(None) (다시 감). 돌 때는 지금 명령 (self.cmd) 의
+      원호로 간 차체 자리도 봄 (guard_swept.swept_hit).
+      스캔 찍힌 시각 (scan_t) 은 lot_stale 이 씀 (오래된 스캔이면 멈춤).
       탐색 노드의 앞 감시 (search_core.scan -> search_guard.guard_hit) 와 같은 함수·값: guard_gap
       (search_params), 앞 구역 폭 = 차체 반폭 + 장애물 여유 (ObsParams.margin). 칸 쪽 옆 감시는 없음
       (side 0, 지도 길은 칸 밖).
@@ -33,6 +35,7 @@ from tf2_ros import (
 )
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.guard_swept import swept_hit  # 도는 동안 차체 자리
 from pinky_wall_parking_maneuver.lot_base import DRIVES  # 지도 길 상태
 from pinky_wall_parking_maneuver.lot_look import LaneLook, RowLook  # 칸 보기
 from pinky_wall_parking_maneuver.lot_rows import plan_rows  # 줄 순서 검사
@@ -53,6 +56,10 @@ GUARD = (
     ('laser_yaw_offset_deg', 0.0),
     ('near_correction', False),
     ('guard_gap', DEFAULTS['guard_gap']),
+    (
+        'lead_min',
+        0.0,
+    ),  # 평행 탐색 시작 최소 앞 거리 (lot_center, 실물 launch = 카메라 믿을 거리)
 )
 
 
@@ -70,7 +77,10 @@ class LotGuard:
             plan_rows(self.drive.lot, sum(self.drive.plan, []), center)
         self.look = kind(self.op) if self.drive.plan else None  # 줄 선택 룰
         if center and self.look:
-            self.drive.use_center(self.look_states, self.look.view.cell)
+            self.drive.use_center(
+                self.look_states, self.look.view.cell, self.g['lead_min']
+            )
+        self.cmd, self.scan_t = (0.0, 0.0), None  # 지금 명령, 마지막 스캔 찍힌 시각
         self.hist = deque(maxlen=600)  # odom 기록 약 20 s (30 Hz), on_odom 이 채움
         self.buf = Buffer()  # tf (라이다 장착 위치)
         self.tfl = TransformListener(self.buf, self)
@@ -79,6 +89,7 @@ class LotGuard:
         )
 
     def on_scan(self, msg):
+        self.scan_t = stamp(msg)
         moving = isinstance(self.look, LaneLook) and self.drive.state in LOOKS
         look = self.look if self.drive.state == 'IDLE' or moving else None  # 칸 보기
         if self.odom is None or not (look or self.drive.state in DRIVES):
@@ -96,11 +107,11 @@ class LotGuard:
             look.update(pts, robot, sensor[:2], msg.angle_increment)
         if self.drive.state not in DRIVES or not self.g['guard_gap'] > 0:
             return
-        self.drive.block(
-            guard_hit(
-                pts, robot, self.op, 0, self.g['guard_gap'], side_gap=self.op.margin
-            )
+        gap, wide = self.g['guard_gap'], self.op.margin
+        hit = guard_hit(pts, robot, self.op, 0, gap, side_gap=wide) or swept_hit(
+            pts, robot, self.op, *self.cmd, gap
         )
+        self.drive.block(hit)
         self.flush()
 
     def look_free(self, name):

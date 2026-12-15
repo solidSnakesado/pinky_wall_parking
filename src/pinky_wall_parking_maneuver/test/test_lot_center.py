@@ -19,7 +19,7 @@ import math  # 각도
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 가짜 스캔
-from lot_drive_helpers import MAP, ODOM0, run  # 지도, odom 원점, 주행
+from lot_drive_helpers import LEAD, MAP, ODOM0, run  # 지도, odom, 주행
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_drive import LotDrive  # 시험 대상
@@ -113,7 +113,7 @@ def center(states, lot=LOT):
         base = {s: 'taken' for s, _ in slot_boxes(LOT, name, yaw)}
         return {**base, **states.get(name, {})}
 
-    d.use_center(eye, 0.01)
+    d.use_center(eye, 0.01, LEAD)
     assert d.begin(ODOM0, 0.0)
     assert d.state == 'ENTER' and d.lane == ['N', 'PAR']
     return d
@@ -138,12 +138,12 @@ def test_free_n5_is_reached_on_the_n_search_line_before_it():
     assert d.calls == ['perp_search_N/start']
 
 
-def test_free_n7_is_reached_only_from_the_start_before_the_arrow_fix():
-    d = center(
-        {'N': {'N7': 'free'}}
-    )  # x 2.10 에서 바로 판단: 탐색 선에 x 1.775 로 닿음
+def test_free_n7_next_to_the_entrance_is_passed():
+    d = center({'N': {'N7': 'free'}})  # 탐색 시작 (N7 앞 선 x 1.71 + LEAD) 에 못 닿음
     drive_lane(d)
-    assert pick(d)['choice'] == 'N' and d.join[0] > 1.71  # N7 앞 선 x 1.71
+    passed = [r for r in d.records if r['event'] == 'slot_passed']
+    assert [(r['row'], r['slot']) for r in passed] == [('N', 'N7')]
+    assert not any(r['event'] == 'row_pick' for r in d.records)
 
 
 def test_free_n7_is_passed_and_the_lane_ends_in_the_uturn():
@@ -156,11 +156,23 @@ def test_free_n7_is_passed_and_the_lane_ends_in_the_uturn():
     assert d.state == 'UTURN'  # 차로 끝: 지금과 같은 U 턴
 
 
-def test_unseen_last_row_is_left_to_its_camera_search():
+def test_unseen_slot_is_left_to_the_camera_at_its_last_reach_point():
     d = center({'PAR': {'A': 'unseen', 'B': 'unseen', 'C': 'unseen'}})
     drive_lane(d)
     rec = pick(d)
-    assert rec['choice'] == 'PAR' and 'last row' in rec['rule']
+    assert (
+        rec['choice'] == 'PAR'
+        and 'slot A unseen, camera decides at its last' in rec['rule']
+    )
+    at = next(r for r in d.records if r['event'] == 'row_pick')['pose'][0]
+    assert (
+        at < d.lot.start[0] - 0.3
+    )  # 출발 직후가 아님 (예전: 마지막 줄을 바로 카메라로)
+    o = d.to_odom((at, 1.135, math.pi))
+    assert (
+        d.reach('PAR', 'A', o)
+        and d.reach('PAR', 'A', d.one_more(o, 3 * d.cell)) is None
+    )
     assert d.state == 'ENTER' and d.records[-1]['event'] == 'enter'
     assert d.records[-1]['lead'] > 0  # 평행 탐색 시작 (첫 나눔 선 앞) 에 닿음
 

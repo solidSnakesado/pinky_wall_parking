@@ -137,12 +137,13 @@ def slot_size(row, u):
     )
 
 
-def search_start(row, yaw, offset, lead):
-    """Return the search start pose (x, y, yaw): lead before the first divider, offset
-    from the lane (robot side).
+def search_start(row, yaw, offset, lead, at=None):
+    """Return the search start pose (x, y, yaw): lead before the divider at station at
+    (m along the lane, None = the first divider), offset from the lane (robot side).
     """
     u = travel(row, yaw)
-    p = row.lane[0] + u * (stations(row, u)[0] - lead) - normal_to_curb(row, u) * offset
+    at = stations(row, u)[0] if at is None else at
+    p = row.lane[0] + u * (at - lead) - normal_to_curb(row, u) * offset
     return float(p[0]), float(p[1]), math.atan2(u[1], u[0])
 
 

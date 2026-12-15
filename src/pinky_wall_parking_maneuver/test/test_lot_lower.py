@@ -14,7 +14,7 @@
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import pytest  # 오류 확인
-from lot_drive_helpers import MAP, ODOM0, run  # 지도, odom 원점, 주행
+from lot_drive_helpers import LEAD, MAP, ODOM0, run  # 지도, odom, 주행
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_drive import LotDrive  # 시험 대상
@@ -36,7 +36,7 @@ def lower(states):
         base = {s: 'taken' for s, _ in slot_boxes(LOT, name, yaw)}
         return {**base, **states.get(name, {})}
 
-    d.use_center(eye, 0.01)
+    d.use_center(eye, 0.01, LEAD)
     assert d.begin(ODOM0, 0.0)
     _, _, odom = run(d, ODOM0, LOT.start, ('ENTER', 'UTURN'), t_max=600.0)
     return d, odom
@@ -61,14 +61,24 @@ def test_free_m2_is_joined_straight_on_the_m_row():
     assert d.calls[-1] == 'perp_search_M/start' and d.join[0] < 0.75
 
 
-def test_free_p4_behind_full_first_slots_goes_by_the_lane_center():
-    d, odom = lower({'P': {'P4': 'free'}})
+def test_free_p5_behind_full_first_slots_goes_by_the_lane_center():
+    d, odom = lower(
+        {'P': {'P5': 'free'}}
+    )  # P4 까지는 U 턴에서 바로 (탐색 시작 LEAD 앞)
     assert d.state == 'TO_EXIT' and d.lane == ['P', 'M']  # 가운데 선으로
     assert not picks(d)[1:]  # 아직 줄을 안 고름 (도는 중)
     run(d, odom, LOT.start, ('TO_EXIT',), t_max=600.0, until=lambda d: d.lane is None)
     rec = picks(d)[-1]
-    assert rec['choice'] == 'P' and rec['rule'] == 'center: free slot P4 reachable'
-    assert d.state == 'PERP_SEARCH' and 1.05 > d.join[0] > 0.495
+    assert (
+        rec['choice'] == 'P'
+        and rec['rule'] == 'center: slot P5 free at its last reach point'
+    )
+    at = next(r for r in d.records if r['event'] == 'row_pick')['pose']
+    o = d.to_odom(at)  # 마지막 닿는 자리: 지금 닿고 몇 격자 뒤 못 닿음
+    assert (
+        d.reach('P', 'P5', o) and d.reach('P', 'P5', d.one_more(o, 3 * d.cell)) is None
+    )
+    assert d.state == 'PERP_SEARCH' and d.join[0] > 0.495
 
 
 def test_full_exit_lane_drives_the_center_to_the_exit():
