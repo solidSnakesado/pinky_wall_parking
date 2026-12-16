@@ -3,18 +3,16 @@
 
 실물 엿보기 회차 (arrows:=free peek:=true) 의 바닥 선을 영상마다 다시 풀어 줄 판단을 봄 (읽기만)
 
-역할: 2a 실물에서 어떤 줄을 못 찾았을 때, 그쪽 선이 안 보였는지 (선 0 개), 보였는데 판단이 갈렸는지
-      (종류·옆 거리 흔들림), 확정 수 (6 장, 5 mm) 에 못 미쳤는지 가린다.
+역할: 줄을 못 찾았을 때 선이 안 보였는지, 판단이 갈렸는지, 확정 수 (6 장, 5 mm) 에 못 미쳤는지 가린다.
 방법: bag 의 /lot_arrow/lines (odom 선 + 찍힌 자세) 와 /lot_drive/debug (지도 자세 기록) 를 읽음.
-      - odom -> 지도 = lot_base.to_map 과 같음: 출발 기록 (free_start) 의 지도 자세 + 그 전 마지막 선 기록의
-        odom 자세 (멈춰 있음)
+      - odom -> 지도 = lot_base.to_map: 출발 기록 (free_start) 지도 자세 + 그 전 마지막 선 기록 odom 자세
       - 차로 선 = 지도 차로 가운데 (ENTER y 1.135 -x 쪽, TO_EXIT y 0.37 +x 쪽) 로 근사 (노드는 본 화살표 선)
       - 영상마다 그 차로의 쪽별 free_rows.row_marks 판단, 그쪽 선 수 (offset 밖), 직각 가까운 끝들
-      - 끝에 쪽별 판단 모음 + 노드와 같은 확정 규칙 (row_found) 결과
+      - 끝에 쪽별 판단 모음 + 노드와 같은 확정 규칙 (row_found 처음 확정, row_fix 평행 바로잡기) 결과
       - --replay: 기록된 선 대신 같은 영상 (/camera/image_raw/compressed, 선 기록과 찍힌 시각 같은 장) 을 지금
         코드의 ArrowEye.look 로 다시 풀어 봄 (고친 선 자르기 확인용). 라이다 물체 가림은 안 함 (노드와 다름).
         --polarity bright: 밝은 띠 (흰 선) 만 선으로 봄. --save 폴더: 판단이 난 장마다 영상에 본 선
-        (보라) 과 끝 (초록 = 진짜 끝, 빨강 = 잘린 끝) 을 그려 저장
+        (보라) 과 끝 (초록 = 진짜 끝, 빨강 = 잘린 끝) 을 그려 저장 (--all 이면 모든 장)
 실행: cd ~/pinky_arrow_check && source install/setup.bash &&
       PYTHONNOUSERSITE=1 python3 tools/real/peek_rows_check.py ~/bags/<녹화 폴더>
         [--replay [--save 폴더]]
@@ -35,11 +33,17 @@ import numpy as np  # 벡터
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bag_msgs import dec_image, dec_string  # noqa: E402
 from bag_read import read_mcap  # noqa: E402
-from pinky_wall_parking_maneuver.free_rows import row_found, row_marks  # noqa: E402
+from pinky_wall_parking_maneuver.free_rows import (  # noqa: E402
+    row_fix,
+    row_found,
+    row_marks,
+)
+from pinky_wall_parking_maneuver.obstacles import ObsParams  # noqa: E402
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # noqa: E402
 
 LANES = {'ENTER': ((0.0, 1.135), (-1.0, 0.0)), 'TO_EXIT': ((0.0, 0.37), (1.0, 0.0))}
 OFFSET, GATE, TOL, K = 0.07, math.radians(45.0), 0.005, 6  # 노드 값 (lot_real 실물)
+DEPTH = ObsParams().body_x[1] - ObsParams().body_x[0]  # 가장 얕은 칸 (바로잡기 = 그 반)
 NAMES = {1: 'left', -1: 'right'}
 CAM = 'src/pinky_wall_parking_vision/config/camera_pinky1.yaml'  # robot pinky1 카메라
 
@@ -179,14 +183,17 @@ def main():
                 f'{head} off {off:+.3f} yaw {math.degrees(robot[2]):7.1f} '
                 f'lines {len(segs)} | {txt}'
             )
-            if a.save and eye and got:
+            if a.save and eye and (got or a.all):
                 kinds = '_'.join(f'{NAMES[s]}-{k}' for s, (k, _) in got.items())
                 name = f'{r["t"] - first["t"]:06.2f}_{st}_{kinds}.png'
                 save_frame(os.path.join(a.save, name), r, eye, f'{head} {got}')
     print('[peek] 쪽별 모음 (종류, 옆 거리 m) -> 확정 (6 장 5 mm)')
     for (st, s), ms in sorted(marks.items()):
         vals = [(k, round(d, 3)) for k, d in ms]
-        print(f'  {st} {NAMES[s]}: {len(ms)} 장 {vals[:12]} -> {row_found(ms, K, TOL)}')
+        firsts = (row_found(ms[:i], K, TOL) for i in range(1, len(ms) + 1))
+        got = next((g for g in firsts if g), None)
+        fix = row_fix(ms, got, K, TOL, DEPTH)  # 노드처럼: 처음 확정, 그 뒤 바로잡기
+        print(f'  {st} {NAMES[s]}: {len(ms)} 장 {vals[:12]} -> {got} 바로잡음 {fix}')
 
 
 if __name__ == '__main__':

@@ -162,13 +162,13 @@ class LotFree(LotFreeSlow, LotFreeCorner, LotFreePeek, LotFreeMap):
         room = clear(self.points, head, u, self.op)
         if self.points is None or not len(self.points):
             return self.free_map(odom, 'no lidar points to check the turn')
-        reach = (
-            room
-            if math.isfinite(room)
-            else float(np.hypot(*(np.asarray(self.points)[:, :2] - head).T).max())
-        )
-        gears, goal = join_line(
-            odom, odom, SAME, np.array([tail, head]), head + u * reach, self.free_slow()
+        far = np.hypot(*(np.asarray(self.points)[:, :2] - head).T).max()
+        reach = room if math.isfinite(room) else float(far)
+        line, cp = np.array([tail, head]), self.free_slow()  # 곧게 = 가까운 자리
+        gears, goal = (
+            join_line(odom, odom, SAME, line, head + u * reach, cp)
+            if turn
+            else self.near_join(odom, tail, u, reach) or (None, None)
         )
         if gears is not None and body_hits(gears, self.points, self.op):
             gears = None

@@ -14,6 +14,12 @@
         직각 선 없이 나란한 선만) 평행 줄 (그 나란한 선 = 차로 선), 직각 끝만 = 직각 줄. 입구보다 먼 나란한
         선 (직각 줄 뒤 선) 은 무시
       - 확정 = 같은 종류 중 옆 거리가 서로 tol 안에 모인 장이 k 장 (화살표 확정과 같은 규칙, agreeing)
+      - 직각으로 확정한 뒤 입구 - tol ~ 입구 + 몸 길이 반 에 나란한 선이 k 장 모이면 평행 줄로 바로잡음
+        (row_fix). 평행 줄 차로 선 끝의 직각 선 하나가 먼저 보여 직각으로 읽힘 (12-16 실물 3·6 회차·모의).
+        차로 선은 입구 자리 (0), 직각 줄 칸 뒤 선은 몸 길이보다 뒤 (로봇이 들어갈 칸) -> 둘을 가르는 가운데
+        = 몸 길이 반. 몸 길이까지 받으면 본 화살표 선이 2.5 도 넘게 돌았을 때 1 m 앞 N 칸 뒤 선이 들어옴
+        (모의 49 가지 중 2). 직각 끝 = 차로 선 안쪽 가장자리, 나란한 선 = 선 가운데라 차로 선은 늘 입구보다
+        선 폭 반쯤 멀게 잼 (6 회차 3~10 mm, tol 5 mm 로는 장마다 갈림)
       - 그쪽 물체 수 = 라이다 점 중 입구에서 몸 길이만큼 안쪽 띠, 로봇보다 앞 (빈칸이 많은 쪽 고르기용 기록)
 실행: 라이브러리 (lot_free_peek, test_free_rows)
 """
@@ -70,6 +76,20 @@ def row_found(marks, k, tol):
         if len(g) >= k:
             return kind, float(g[:, 0].mean())
     return None
+
+
+def row_fix(marks, found, k, tol, depth):
+    """Return ('par', distance) once k parallel marks agree from tol before to half of
+    depth (the shallowest slot = the body length) past the entrance of the row found as
+    perpendicular, else None: nearer the entrance than a slot back line could be, so
+    that line was the lane line.
+    """
+    if found is None or found[0] != 'perp':
+        return None
+    ent, mid = found[1], depth / 2.0  # 차로 선 (0) 과 칸 뒤 선 (depth 이상) 의 가운데
+    at = [(s, 0.0) for m, s in marks if m == 'par' and ent - tol <= s <= ent + mid]
+    g = agreeing(at, tol)
+    return ('par', float(g[:, 0].mean())) if len(g) >= k else None
 
 
 def row_objects(pts, p, u, robot, side, dist, op):

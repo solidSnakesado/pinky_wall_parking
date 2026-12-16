@@ -11,6 +11,8 @@
         (y 0.60) + 오른쪽 P 직각 (y 0.22). odom 밀림 없으면 입구 자리가 지도와 3 mm 안, 밀림 (한 바퀴 시험과
         같은 2 %, 0.001 rad/s) 이 있으면 2.5 cm 안 (마지막 화살표 뒤 밀림), 엿보기 뒤에도 네 화살표로 EXITED,
         위 차로는 옆으로 옮긴 채 끝난 엿보기가 U 턴 화살표 보이는 창 (x 0.594 부터) 앞에서 선에 돌아옴
+      - 직각으로 확정한 줄의 입구에서 몸 길이 반 안에 나란한 선이 6 장 모이면 평행 줄로 바로잡음 (선
+        가운데라 입구보다 몇 mm 멀어도), 칸 뒤 선 (가깝게 보여도 몸 길이 반 밖) 과 입구보다 가까운 선은 아님
       - 엿보기를 켜지 않으면 줄 기록 없음 (1 단계 그대로)
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
         src/pinky_wall_parking_maneuver/test/test_free_peek.py
@@ -26,13 +28,19 @@ import yaml  # 장면
 from lot_drive_helpers import MAP  # 지도 파일
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_maneuver.free_rows import row_marks  # 한 장 판단
+from pinky_wall_parking_maneuver.free_rows import (
+    row_fix,  # 직각 -> 평행 바로잡기
+    row_found,  # 확정
+    row_marks,  # 한 장 판단
+)
+from pinky_wall_parking_maneuver.obstacles import ObsParams  # 몸 길이
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # 자세
 from test_lot_free import ALL, LOT, events, lap, show  # 한 바퀴 흉내
 
 OFFSET, GATE, TOL = 0.07, math.radians(45.0), 0.005  # 탐색 선 옆 거리, 짝 각, 허용
 NEAR, FAR = 0.16, 0.355  # 가짜 카메라 앞 거리
 UTURN_VIEW = 0.594  # 위 차로 U 턴 화살표가 다 보이기 시작하는 x (실물 카메라 계산)
+DEPTH = ObsParams().body_x[1] - ObsParams().body_x[0]  # 가장 얕은 칸 (바로잡기 = 그 반)
 WIDE = (0.078, 0.186)  # 가짜 카메라 옆 반폭 (NEAR, FAR 에서, 실물 카메라 계산)
 SCENE = yaml.safe_load((MAP.parent / LOT.scene).read_text())
 LINES = [
@@ -52,6 +60,22 @@ def test_one_image_tells_the_row_kind_and_entrance():
     cut = [((0.3, 0.12), (0.3, 0.38), (False, True))]  # 가까운 끝이 화면 끝에서 잘림
     marks = row_marks(perp + cut, p, u, OFFSET, GATE, TOL)
     assert abs(marks[1][1] - 0.2) < 1e-9  # 잘린 끝 0.12 는 입구가 아님
+
+
+def test_a_lane_line_at_the_entrance_turns_the_row_parallel():
+    one = [('perp', 0.25)] * 20  # 평행 줄 차로 선 끝의 직각 선 하나만 먼저 보임
+    found = row_found(one, 6, TOL)
+    assert found == ('perp', 0.25)
+    assert row_fix(one + [('par', 0.25)] * 5, found, 6, TOL, DEPTH) is None  # 5 장
+    assert row_fix(one + [('par', 0.25)] * 6, found, 6, TOL, DEPTH) == ('par', 0.25)
+    lane = [('par', 0.258), ('par', 0.26), ('par', 0.262)] * 2  # 선 가운데 = 끝보다 멂
+    assert row_fix(one + lane, found, 6, TOL, DEPTH) == ('par', 0.26)  # 6 회차 꼴
+    back = [('par', 0.43)] * 9  # 직각 줄 뒤 선 (칸 깊이 0.18 > 몸 길이)
+    assert row_fix(one + back, found, 6, TOL, DEPTH) is None
+    tilt = [('par', 0.25 + DEPTH * 0.6)] * 9  # 기운 선 기준으로 가깝게 보인 뒤 선
+    assert row_fix(one + tilt, found, 6, TOL, DEPTH) is None
+    near = [('par', 0.24)] * 9  # 입구보다 가까운 선 (화살표 쪽) 은 아님
+    assert row_fix(one + near, found, 6, TOL, DEPTH) is None
 
 
 def seen_parts(true):
@@ -107,15 +131,19 @@ WANT = {  # (상태, 쪽): (종류, 지도 입구 y)
 
 def check_lap(tol):
     d, _ = peek_lap()
-    rows = {(r['state'], r['side']): r for r in events(d, 'free_row')}
+    rows = {(r['state'], r['side']): r for r in events(d, 'free_row')}  # 마지막 기록
     assert set(rows) == set(WANT), sorted(rows)  # 엿보지 않은 세로 구간엔 줄 기록 없음
     for key, (kind, y) in WANT.items():
         assert rows[key]['kind'] == kind, key
         assert abs(rows[key]['at'][1] - y) < tol, (key, rows[key]['at'])
     assert [r['arrow'] for r in events(d, 'free_arrow')] == list(ALL)
     assert d.state == 'EXITED' and not events(d, 'free_map')
-    back = [r for r in events(d, 'peek_back') if r['state'] == 'ENTER']
-    assert back and back[0]['goal'][0] > UTURN_VIEW, back  # 창 앞에서 선 위
+    back = [
+        r
+        for r in events(d, 'peek_back') + events(d, 'peek_end')
+        if r['state'] == 'ENTER'
+    ]  # 옆으로 옮긴 채 끝나 돌아오거나 (peek_back), 세 번 옮김을 다 끝냄 (peek_end)
+    assert back and (back[0].get('goal') or back[0]['pose'])[0] > UTURN_VIEW, back
 
 
 def test_peeking_finds_both_rows_of_both_lanes(monkeypatch):
