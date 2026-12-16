@@ -21,6 +21,10 @@
         (모의 49 가지 중 2). 직각 끝 = 차로 선 안쪽 가장자리, 나란한 선 = 선 가운데라 차로 선은 늘 입구보다
         선 폭 반쯤 멀게 잼 (6 회차 3~10 mm, tol 5 mm 로는 장마다 갈림)
       - 그쪽 물체 수 = 라이다 점 중 입구에서 몸 길이만큼 안쪽 띠, 로봇보다 앞 (빈칸이 많은 쪽 고르기용 기록)
+      - 다 찬 줄 (row_full, 2b): 칸 깊이 띠 (칸 안 물체 = 찬 칸, 12-08 규칙) 의 라이다 점을 선 방향으로 늘어놓아,
+        로봇부터 reach 앞까지 칸 폭 이상 점이 없는 틈이 하나도 없을 때만. 약한 반사·라이다 거리 밖 = 틈 =
+        카메라가 판단. reach 가 칸 폭보다 짧으면 모름 (찬 줄 아님). 본 선이 돌아 뒷줄 물체가 들어와 빈 칸을 찬
+        칸으로 읽는 것은 사용자 12-16 규칙 (못 찾는 자리 = 찬 자리, 화살표 주행이 먼저) 으로 받아들임
 실행: 라이브러리 (lot_free_peek, test_free_rows)
 """
 
@@ -104,3 +108,20 @@ def row_objects(pts, p, u, robot, side, dist, op):
     ahead = float(np.asarray(u) @ (np.asarray(robot[:2], float) - p))
     depth = op.body_x[1] - op.body_x[0]
     return int(np.sum((along > ahead) & (off >= dist) & (off <= dist + depth)))
+
+
+def row_full(pts, p, u, robot, side, dist, size, reach):
+    """Return True if every stretch of the slot width along the line (p, u) on side,
+    from robot to reach ahead, holds a lidar point (pts Nx2, odom) in the slot band
+    from the entrance dist to the slot depth; size = (width along, depth).
+    """
+    if pts is None or not len(pts) or reach < size[0]:
+        return False
+    p, u = np.asarray(p, float), np.asarray(u, float)
+    d = np.asarray(pts, float)[:, :2] - p
+    along, off = d @ u, side * (d @ np.array([-u[1], u[0]]))
+    a0 = float(u @ (np.asarray(robot[:2], float) - p))
+    inside = (off >= dist) & (off <= dist + size[1])
+    band = inside & (along >= a0) & (along <= a0 + reach)
+    edges = np.r_[a0, np.sort(along[band]), a0 + reach]
+    return not bool(np.any(np.diff(edges) >= size[0]))

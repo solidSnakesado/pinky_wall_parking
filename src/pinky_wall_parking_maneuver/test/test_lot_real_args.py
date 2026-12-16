@@ -8,8 +8,9 @@
          탐색 노드도 주차 진입 기어를 받음 (후면 = 넘기기 전 다시 재기, perp_near)
       3. 길과 안 맞는 줄 순서, 직각 줄인데 park_type 이 틀리면 launch 시작 때 오류
       4. decider / policy_file (학습 정책), line_model (선 칸 고르기 모델) 은 평행 탐색 노드에만 감
-      5. 화살표 주행 스위치 (entry_back, arrows, center, peek): 끄면 예전과 같은 노드·값, 켜면 화살표 노드가
-         실물 영상으로 뜨고 lot_drive 가 값을 받음, 줄 순서 검사도 center 를 봄 (시뮬과 같음)
+      5. 화살표 주행 스위치 (entry_back, arrows, center, peek, park): 끄면 예전과 같은 노드·값, 켜면 화살표 노드가
+         실물 영상으로 뜨고 lot_drive 가 값을 받음, 줄 순서 검사도 center 를 봄 (시뮬과 같음), park 는
+         쪽마다 직각 탐색 노드 + 주차 노드 + 표준 칸 크기
 실행: python3 -m pytest src/pinky_wall_parking_maneuver/test/test_lot_real_args.py
 """
 
@@ -170,3 +171,29 @@ def test_the_peek_switch_gives_the_view_edge_only_on_the_free_lap():
         load_lot(LOT_FILE, 0.4), {**ARG, **on, 'arrows': 'fix'}, CAM, YAW
     )
     assert fix['peek_reach'] == 0.0
+
+
+def test_the_park_switch_adds_a_search_node_per_side_and_the_parking_nodes():
+    on = {'entry_back': '0.4', 'arrows': 'free', 'peek': 'true'}
+    lot = load_lot(LOT_FILE, 0.4)
+    nodes, drive = real_nodes(lot, {**ARG, **on}, CAM, YAW)
+    assert drive['free_park'] == '' and 'perp_park' not in [n for _, n, _ in nodes]
+    nodes, drive = real_nodes(lot, {**ARG, **on, 'park': 'true'}, CAM, YAW)
+    by = {name: p for _, name, p in nodes}
+    assert (
+        by['perp_search_left']['slot_side'],
+        by['perp_search_right']['slot_side'],
+    ) == (
+        -1,
+        1,
+    )
+    assert {'perp_park', 'slot_search', 'slot_parallel', 'lot_arrow'} <= set(by)
+    perp, par = by['perp_search_left'], by['slot_search']
+    assert drive['free_park'] == 'front' and drive['park_slots'] == [
+        perp['slot_width'],
+        perp['slot_depth'],
+        par['slot_length'],
+        par['slot_width'],
+    ]
+    _, off = real_nodes(lot, {**ARG, **on, 'park': 'true', 'peek': 'false'}, CAM, YAW)
+    assert off['free_park'] == ''  # 엿보기 없이는 주차 잇기 없음

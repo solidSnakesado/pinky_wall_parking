@@ -33,6 +33,7 @@ from pinky_wall_parking_maneuver.lot_base import (
 )
 from pinky_wall_parking_maneuver.lot_center import LotCenter  # 차로 가운데 주행
 from pinky_wall_parking_maneuver.lot_free import LotFree  # 화살표만 보고 한 바퀴
+from pinky_wall_parking_maneuver.lot_free_park import LotFreePark  # 찾은 줄 주차
 from pinky_wall_parking_maneuver.lot_gentle import gentle  # 가장 완만한 줄 옮김
 from pinky_wall_parking_maneuver.lot_lower import LotLower  # U 턴 뒤 차로 고르기
 from pinky_wall_parking_maneuver.lot_route import (
@@ -45,7 +46,9 @@ from pinky_wall_parking_maneuver.lot_uturn import LotUturn  # 줄 끝 -> U 턴 �
 SEARCHES = {'PAR_SEARCH': 'PAR_PARK', 'PERP_SEARCH': 'PERP_PARK'}  # 탐색 -> 주차 상태
 
 
-class LotDrive(LotFree, LotArrow, LotArrowTurn, LotCenter, LotLower, LotUturn, LotBase):
+class LotDrive(
+    LotFreePark, LotFree, LotArrow, LotArrowTurn, LotCenter, LotLower, LotUturn, LotBase
+):
     """Parking-lot drive sequence (state machine inputs)."""
 
     # --- 입력 ---------------------------------------------------------------------
@@ -124,7 +127,7 @@ class LotDrive(LotFree, LotArrow, LotArrowTurn, LotCenter, LotLower, LotUturn, L
         keep = self.state == 'PERP_SEARCH' and self.keep and self.joined(odom)
         v, w = (self.keep_step(odom) or (0.0, 0.0)) if keep else self.follow.step(odom)
         v, w = self.slow_cmd(odom, v, w)  # 화살표 한 바퀴: 화살표 보는 중 느리게
-        if self.free_step(odom):  # 화살표 한 바퀴: 구간 끝 -> 다음 구간 / 지도 길
+        if self.free_step(odom) or self.park_step(odom):  # 화살표 한 바퀴 / 찾은 줄
             return 0.0, 0.0
         if self.wait_done(odom):  # 입구 화살표로 고쳤거나 못 본 채 구간 끝: 이제 출발
             return 0.0, 0.0

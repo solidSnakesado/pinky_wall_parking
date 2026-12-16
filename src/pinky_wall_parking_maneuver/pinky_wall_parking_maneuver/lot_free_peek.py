@@ -8,7 +8,10 @@
       M 입구 0.23 은 안 보임) -> 옆으로 옮겨 봄.
 방법: - 확정 화살표 선에 올라탄 뒤 (꺾음·곧게 고침), 그 선을 처음 달릴 때 한 번: 한쪽 -> 다른 쪽 -> 가운데로
         lot_gentle 의 완만한 S 자 (탐색 속도). 먼저 가는 쪽 = 선에 올라타는 동안 판단이 더 많이 난 쪽 (같으면
-        왼쪽): 보기 어려운 쪽을 나중에 곧게 더 봄 (lot_peek_moves.peek_dwell, 옮긴 쪽이 아직 확정 전이면).
+        왼쪽). 양쪽을 먼저 한 번씩 옮겨 본 뒤, 아직 확정 전인 쪽이 지금 옮겨 와 있는 쪽이면
+        곧게 더 봄 (lot_peek_moves.peek_dwell). 12-16 실물 final_P5_x2_1: 첫 쪽 M (7 칸 참,
+        선 끝 안 보임) 에 먼저 머물다 길이를 다 써 반대쪽 빈 P5 를 못 봄 -> 사용자 승인
+        "순서 바꾸기".
         한 번 옮기는 앞 거리 = 믿을 거리 far (옮겨 갈 바닥을 미리 본 거리 안), 옆 폭 a = reach (far 에서
         화면 옆 끝) - offset (탐색 선 옆 거리 = 몸 반폭 + 여유 + 선 반폭): 몸 끝이 이미 본 바닥 끝까지만
         감 (실물 0.186 - 0.07 = 약 0.116 m). 한쪽 -> 다른 쪽은 2a 를 far 안에 옮겨야 하므로 a 는 계획기
@@ -80,6 +83,8 @@ class LotFreePeek(LotPeekMoves):
         if self.fpeek is None or self.fline is None:
             return False
         self.fdwell = 0  # 곧게 더 보기는 이 움직임에서 끝
+        if self.fstep == 'peek' and self.park_try(odom):  # 찾은 줄 탐색 (lot_free_park)
+            return True
         if self.fpeeked is not self.fline:  # 새 차로: 엿보기 시작
             self.fpeeked, self.frows, self.ffound = self.fline, {1: [], -1: []}, {}
             room, far, a = self.peek_room(odom), self.fpeek[0], self.peek_shift()
@@ -88,9 +93,8 @@ class LotFreePeek(LotPeekMoves):
                 self.frows = None  # 엿보지 않는 선에서는 줄을 안 찾음 (화살표 머리 선을 줄로 읽음)
                 return False
             first = max((1, -1), key=lambda k: self.fpre.get(k, 0))  # 이미 보인 쪽 먼저
-            self.fmoves = [
-                (a * k, k, m) for k in (first, -first) for m in (MOVE, DWELL)
-            ]
+            self.fmoves = [(a * k, k, MOVE) for k in (first, -first)]  # 양쪽 먼저
+            self.fmoves += [(a * k, k, DWELL) for k in (-first, first)]  # 남은 쪽 더
             self.fmoves.append((0.0, 0, MOVE))
             self.record('peek_start', shift=rnd(a), room=rnd(min(room, 9.0)))
             self.record('peek_order', first=NAMES[first], seen=dict(self.fpre))
@@ -99,11 +103,13 @@ class LotFreePeek(LotPeekMoves):
             if side and side in self.ffound:
                 continue  # 이미 찾은 쪽
             if kind == DWELL:
-                if self.peek_dwell(odom, side):
-                    return True
+                if side == self.fside and self.peek_dwell(odom, side):
+                    return True  # 지금 옮겨 와 있는 쪽만 곧게 더 봄
                 continue
             if self.peek_room(odom) < 2 * self.fpeek[0]:
-                break  # 옮긴 뒤 끝 화살표를 볼 거리 (far) 가 안 남음
+                # 옮긴 뒤 끝 화살표를 볼 거리 (far) 가 안 남음: 옮김은 끝, 더 보기만
+                self.fmoves = [m for m in self.fmoves if m[2] == DWELL]
+                continue
             if self.peek_move(odom, off, side):
                 return True
             self.fmoves = [

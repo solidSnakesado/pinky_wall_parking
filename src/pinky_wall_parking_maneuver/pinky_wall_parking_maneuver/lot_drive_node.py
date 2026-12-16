@@ -16,12 +16,10 @@
 - 서비스: lot_drive/start (Trigger, 로봇이 지도 출발 자세에 있다고 보고 시작). 부르는 서비스 = lot_links
 - 파라미터: rows (줄 선택 룰, 예 N,PAR,P: 볼 줄과 순서, 줄마다 perp_search_<줄>/start 를 부름,
   lot_rows), map_file (lot_map 지도 YAML 경로), park_type (parallel / front / rear),
-  lead_max (탐색
-  출발을 첫 나눔 선에서
-  최대 얼마 앞에 둘지 m, 기본 0.49 = 시뮬 slots 묶음에서 검증된 출발 거리, tools/sim/cases/slots.sh),
+  lead_max (탐색 출발을 첫 나눔 선에서 최대 얼마 앞에 둘지 m, 기본 0.49 = 시뮬 검증값),
   slot (직각 칸 이름, 예 N7 -> 그 줄; 평행은 비움 = 줄 PAR), perp_search (3b: 그 줄에서 칸 찾기,
-  칸 위치는 안 씀), laser_yaw_offset_deg,
-  near_correction, guard_gap (lot_guard)
+  칸 위치는 안 씀), laser_yaw_offset_deg, near_correction, guard_gap (lot_guard), free_park +
+  park_slots (엿보기로 찾은 줄에 주차, lot_free_park)
 실행: ros2 launch pinky_wall_parking_maneuver lot_sim.launch.py 뒤 ros2 service call
         /lot_drive/start std_srvs/srv/Trigger
 """
@@ -64,10 +62,9 @@ PARAMS = (
     ('entry_back', 0.0),  # 출발 = 입구 화살표 꼬리에서 이만큼 뒤 (m, lot_map.load_lot)
     ('arrow_fix', False),  # 입구 화살표를 보고 지도 자세를 고친 뒤 출발 (lot_arrow)
     ('arrow_free', False),  # 지도 없이 화살표만 보고 한 바퀴 (lot_free, 주차 없음)
-    (
-        'peek_reach',
-        0.0,
-    ),  # 엿보기: 믿을 거리에서 화면 옆 끝 (m, 0 = 안 함, lot_free_peek)
+    ('peek_reach', 0.0),  # 엿보기: 믿을 거리에서 화면 옆 끝 (m, 0 = 안 함)
+    ('free_park', ''),  # 엿보기로 찾은 줄에 주차: 직각 진입 front / rear (비움 = 안 함)
+    ('park_slots', [0.0]),  # 표준 칸: 직각 폭, 깊이, 평행 길이, 폭 (m, lot_free_park)
     ('center', False),  # 줄 선택 룰: 입구 차로 가운데를 달리며 라이다로 줄 고르기
     # 직각 3a 정답 칸 이름 (줄 이름을 받지 않음: N 은 ROS 파라미터 YAML 에서 bool)
     ('slot', ''),
@@ -110,11 +107,15 @@ class LotDriveNode(LotEyes, LotGuard, LotLinks, Node):
         )  # 판단 기록 (학습 데이터)
         self.create_subscription(Odometry, 'odom', self.on_odom, 10)
         self.setup_eyes()  # 화살표 노드의 본 화살표·바닥 선 (lot_eyes)
-        self.setup_links([n for n in rows if n in lot.perp])  # 탐색·주차 노드와 연결
+        sides = ['left', 'right'] if p['free_park'] else []  # 쪽마다 직각 탐색 노드
+        self.setup_links([n for n in rows if n in lot.perp] or sides)  # 탐색·주차 노드
         self.create_service(Trigger, 'lot_drive/start', self.on_start)
         self.setup_guard(p['center'])  # scan 구독, 라이다 tf, 칸 보기
         if p['arrow_free'] and p['peek_reach'] > 0.0:  # 차로마다 칸 줄 엿보기
             self.drive.use_peek(self.g['lead_min'], p['peek_reach'])
+        if p['free_park'] and self.drive.fpeek:  # 찾은 줄 탐색·주차 (lot_free_park)
+            s = p['park_slots']
+            self.drive.use_park(p['free_park'], s[:2], s[2:])
         self.create_timer(0.05, self.on_timer)  # 20 Hz (탐색 노드와 같음)
         self.get_logger().info(
             f'lot_drive ready: map {p["map_file"]}, park_type {p["park_type"]}, '
