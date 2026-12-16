@@ -97,7 +97,7 @@ class LotFreeMap:
         """
         if self.fmode == 'map':
             return self.state == 'TO_EXIT'
-        return self.fmode == 'arrow' and self.fstep == 'leg'
+        return self.fmode == 'arrow' and self.fstep in ('leg', 'peek')
 
     def free_back(self, odom):
         """Back from the map way to the arrows, on the map straight to the exit (the

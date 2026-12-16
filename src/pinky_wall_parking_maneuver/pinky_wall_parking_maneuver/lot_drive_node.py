@@ -9,8 +9,8 @@
 - 구독 : odom, scan (lot_guard), 탐색 기록·주차 상태 (lot_links)
 - 발행 : cmd_vel (지도 길 동안), lot_drive/state (String, 상태 이름), lot_drive/debug (String
   JSON, 판단 기록 = 학습 데이터), 직각 탐색 기준 자세 (lot_links)
-- 구독 (화살표): lot_arrow/seen (lot_arrow_node 가 본 바닥 화살표, 없으면 안 씀) -> 지도 화살표와 짝·오차 기록
-  arrow_fix 면 출발 뒤 입구 화살표로 지도 자세를 고치고 줄로 감 (lot_arrow)
+- 구독 (화살표): lot_arrow/seen·lines (lot_arrow_node 가 본 바닥 화살표·선, lot_eyes) -> 지도
+  화살표와 짝·오차 기록. arrow_fix 면 출발 뒤 입구 화살표로 지도 자세를 고치고 줄로 감 (lot_arrow)
 - 오래된 입력: odom·스캔 나이 x 속도가 guard_gap 을 넘으면 멈춤 (lot_stale, 기록 stale_wait / stale_clear)
 - 늦은 odom: 찍힌 시각부터 보낸 명령으로 지금 자리까지 앞당겨 판단 (lot_predict)
 - 서비스: lot_drive/start (Trigger, 로봇이 지도 출발 자세에 있다고 보고 시작). 부르는 서비스 = lot_links
@@ -40,6 +40,7 @@ from std_srvs.srv import Trigger  # 시작
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.car_path import CarParams  # 경로 주행 파라미터
 from pinky_wall_parking_maneuver.lot_drive import LotDrive  # 주행 순서
+from pinky_wall_parking_maneuver.lot_eyes import LotEyes  # 화살표 노드 입력
 from pinky_wall_parking_maneuver.lot_guard import LotGuard  # 지도 길 앞 감시
 from pinky_wall_parking_maneuver.lot_links import LotLinks  # 탐색·주차 노드 연결
 from pinky_wall_parking_maneuver.lot_map import load_lot  # 지도
@@ -63,6 +64,10 @@ PARAMS = (
     ('entry_back', 0.0),  # 출발 = 입구 화살표 꼬리에서 이만큼 뒤 (m, lot_map.load_lot)
     ('arrow_fix', False),  # 입구 화살표를 보고 지도 자세를 고친 뒤 출발 (lot_arrow)
     ('arrow_free', False),  # 지도 없이 화살표만 보고 한 바퀴 (lot_free, 주차 없음)
+    (
+        'peek_reach',
+        0.0,
+    ),  # 엿보기: 믿을 거리에서 화면 옆 끝 (m, 0 = 안 함, lot_free_peek)
     ('center', False),  # 줄 선택 룰: 입구 차로 가운데를 달리며 라이다로 줄 고르기
     # 직각 3a 정답 칸 이름 (줄 이름을 받지 않음: N 은 ROS 파라미터 YAML 에서 bool)
     ('slot', ''),
@@ -76,7 +81,7 @@ PARAMS = (
 )
 
 
-class LotDriveNode(LotGuard, LotLinks, Node):
+class LotDriveNode(LotEyes, LotGuard, LotLinks, Node):
     def __init__(self):
         super().__init__('lot_drive')
         p = {n: self.declare_parameter(n, v).value for n, v in PARAMS}
@@ -104,10 +109,12 @@ class LotDriveNode(LotGuard, LotLinks, Node):
             String, 'lot_drive/debug', 50
         )  # 판단 기록 (학습 데이터)
         self.create_subscription(Odometry, 'odom', self.on_odom, 10)
-        self.create_subscription(String, 'lot_arrow/seen', self.on_arrow, 10)
+        self.setup_eyes()  # 화살표 노드의 본 화살표·바닥 선 (lot_eyes)
         self.setup_links([n for n in rows if n in lot.perp])  # 탐색·주차 노드와 연결
         self.create_service(Trigger, 'lot_drive/start', self.on_start)
         self.setup_guard(p['center'])  # scan 구독, 라이다 tf, 칸 보기
+        if p['arrow_free'] and p['peek_reach'] > 0.0:  # 차로마다 칸 줄 엿보기
+            self.drive.use_peek(self.g['lead_min'], p['peek_reach'])
         self.create_timer(0.05, self.on_timer)  # 20 Hz (탐색 노드와 같음)
         self.get_logger().info(
             f'lot_drive ready: map {p["map_file"]}, park_type {p["park_type"]}, '
@@ -125,12 +132,6 @@ class LotDriveNode(LotGuard, LotLinks, Node):
         )
         self.odom_t = stamp(msg)
         self.hist.append((self.odom_t, *self.odom))  # 스캔 시각 자세용
-
-    def on_arrow(self, msg):
-        rec = json.loads(msg.data)  # 본 바닥 화살표 (lot_arrow_node, odom 좌표)
-        tail, head, robot = rec['tail'], rec['head'], tuple(rec['robot'])
-        self.drive.see_arrow(tail, head, robot, rec.get('t'), rec.get('left'))
-        self.flush()
 
     def on_start(self, request, response):
         look = self.look_free if self.look else None  # 줄 선택 룰: 출발 전 본 칸

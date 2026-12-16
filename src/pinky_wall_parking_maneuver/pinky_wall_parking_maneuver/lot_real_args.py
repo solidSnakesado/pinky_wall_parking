@@ -12,7 +12,8 @@
   park_speed (칸에 넣는 주차 주행만의 배율, 비우면 speed 와 같음)
 - 화살표 주행 (시뮬 lot_sim 과 같은 스위치): entry_back (출발 = 입구 화살표 꼬리 뒤 m, 지도도 이 값으로
   읽음), arrows (true = 바닥 화살표 보기 노드, fix = 입구 화살표로 지도 자세도 고침, free = 지도 없이
-  화살표만 보고 한 바퀴 lot_free), center (차로 가운데를
+  화살표만 보고 한 바퀴 lot_free), peek (true = arrows:=free 에서 차로마다 좌우 엿보기로 칸 줄 기록,
+  lot_free_peek, 화살표 노드는 흰 선만 봄 line_polarity bright), center (차로 가운데를
   달리며 라이다로 줄 고르기, 줄 순서 검사도 이 값). 화살표 노드는 탐색 노드와 같은 핑키 압축 영상·카메라 파일
 - lot_drive 의 lead_min (평행 칸 앞 탐색 시작 최소 앞 거리) = 이 카메라 파일로 화살표·나눔 선을 믿는 거리
   (ArrowEye.far, 탐색 노드의 나눔 선 거리와 같은 계산, 실물 약 0.355 m)
@@ -24,6 +25,7 @@
 from pinky_wall_parking_vision.arrow_find import ArrowEye  # 카메라 믿을 거리
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.arrow_view import side_reach  # 엿보기 옆 폭
 from pinky_wall_parking_maneuver.lot_rows import plan_rows  # 줄 순서 검사
 from pinky_wall_parking_maneuver.lot_sim_args import GEARS  # 직각 진입 기어
 from pinky_wall_parking_maneuver.lot_sim_rows import (
@@ -42,7 +44,8 @@ from pinky_wall_parking_maneuver.speed_scale import (
 ONE_ROW = 'PAR'  # rows 를 비웠을 때 lot_drive_node 가 보는 평행 줄
 IMAGE_TOPIC = 'camera/image_raw/compressed'  # 핑키 카메라 (camera_ros, 압축)
 SEARCH = ('slot_search_node', 'perp_search_node', 'lot_arrow_node')  # 카메라 노드
-SWITCH = {'entry_back': '0.0', 'arrows': 'false', 'center': 'false'}  # 화살표 주행 기본
+ARROW = 'lot_arrow_node'  # 바닥 화살표 보기 노드 (엿보기 때 흰 선만)
+SWITCH = {'entry_back': '0.0', 'arrows': 'false', 'center': 'false', 'peek': 'false'}
 
 
 def switches(arg):
@@ -57,6 +60,7 @@ def real_nodes(lot, arg, cam_file, yaw_off):
     """
     sw = switches(arg)
     center = sw['center'].lower() == 'true'
+    peek = sw['peek'].lower() == 'true' and sw['arrows'].lower() == 'free'  # 엿보기
     rows = split(arg['rows'])
     perp = [n for n in rows if n in lot.perp]
     par = [n for n in rows if n in lot.rows] if rows else [ONE_ROW]
@@ -83,11 +87,13 @@ def real_nodes(lot, arg, cam_file, yaw_off):
                 **p,
                 'use_sim_time': False,
                 **(image if exe in SEARCH else {}),
+                **({'line_polarity': 'bright'} if peek and exe == ARROW else {}),
                 **speed_params(exe, scale, park),
             },
         )
         for exe, name, _, p in specs
     ]
+    eye, tol = ArrowEye(cam_file, DEFAULTS['confirm_tol']), DEFAULTS['confirm_tol']
     drive = {
         'use_sim_time': False,
         'park_type': arg['park_type'] if rows else 'parallel',
@@ -96,7 +102,8 @@ def real_nodes(lot, arg, cam_file, yaw_off):
         'arrow_fix': sw['arrows'].lower() == 'fix',
         'arrow_free': sw['arrows'].lower() == 'free',
         'center': center,
-        'lead_min': ArrowEye(cam_file, DEFAULTS['confirm_tol']).far,
+        'lead_min': eye.far,
+        'peek_reach': side_reach(eye.cam, eye.lp, eye.far, tol) if peek else 0.0,
         'laser_yaw_offset_deg': yaw_off,
         'near_correction': True,
         **speed_params('lot_drive_node', scale),
