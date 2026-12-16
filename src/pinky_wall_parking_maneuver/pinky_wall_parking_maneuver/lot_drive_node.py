@@ -62,6 +62,7 @@ PARAMS = (
     ('lead_max', 0.49),
     ('entry_back', 0.0),  # 출발 = 입구 화살표 꼬리에서 이만큼 뒤 (m, lot_map.load_lot)
     ('arrow_fix', False),  # 입구 화살표를 보고 지도 자세를 고친 뒤 출발 (lot_arrow)
+    ('arrow_free', False),  # 지도 없이 화살표만 보고 한 바퀴 (lot_free, 주차 없음)
     ('center', False),  # 줄 선택 룰: 입구 차로 가운데를 달리며 라이다로 줄 고르기
     # 직각 3a 정답 칸 이름 (줄 이름을 받지 않음: N 은 ROS 파라미터 YAML 에서 bool)
     ('slot', ''),
@@ -92,12 +93,10 @@ class LotDriveNode(LotGuard, LotLinks, Node):
         self.drive.cruise = p['cruise_v']  # 탐색 구간 속도
         if p['arrow_fix']:  # 화살표 확정 = 탐색의 칸 확정과 같은 장 수·허용 오차
             self.drive.use_arrows(DEFAULTS['confirm_k'], DEFAULTS['confirm_tol'])
+        if p['arrow_free']:  # 확정 규칙 같음
+            self.drive.use_free(DEFAULTS['confirm_k'], DEFAULTS['confirm_tol'])
         # odom, 발행한 기록 수, 명령 중
-        self.odom, self.odom_t, self.stale = (
-            None,
-            None,
-            None,
-        )  # odom, 찍힌 시각, 멈춤 글
+        self.odom, self.odom_t, self.stale = None, None, None  # 찍힌 시각, 멈춤 글
         self.sent, self.driving, self.cmds = 0, False, CmdLog()  # 보낸 명령 기록
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
         self.state_pub = self.create_publisher(String, 'lot_drive/state', 10)
@@ -129,7 +128,8 @@ class LotDriveNode(LotGuard, LotLinks, Node):
 
     def on_arrow(self, msg):
         rec = json.loads(msg.data)  # 본 바닥 화살표 (lot_arrow_node, odom 좌표)
-        self.drive.see_arrow(rec['tail'], rec['head'], tuple(rec['robot']))
+        tail, head, robot = rec['tail'], rec['head'], tuple(rec['robot'])
+        self.drive.see_arrow(tail, head, robot, rec.get('t'), rec.get('left'))
         self.flush()
 
     def on_start(self, request, response):

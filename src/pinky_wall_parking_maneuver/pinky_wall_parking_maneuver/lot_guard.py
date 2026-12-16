@@ -103,6 +103,7 @@ class LotGuard:
         near = REAL_NEAR if self.g['near_correction'] else None
         sensor = compose(robot, self.lidar)
         pts = scan_points(msg, sensor, near)
+        self.drive.points = pts  # 화살표 한 바퀴의 빈 거리·꺾는 길 검사 (lot_free)
         if look:
             look.update(pts, robot, sensor[:2], msg.angle_increment)
         if self.drive.state not in DRIVES or not self.g['guard_gap'] > 0:

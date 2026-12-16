@@ -8,7 +8,7 @@
 - 구독 : 영상 (image_topic, compressed = true 면 CompressedImage, reliable depth 1), odom,
   scan
 - 발행 : lot_arrow/seen (String JSON: t 영상 시각, robot 그 시각 odom 자세, tail·head odom (x, y),
-  score)
+  score, left 지금 방향으로 더 가도 화살표가 보이는 거리 m (arrow_view))
 - 파라미터: image_period (s, 영상 처리 간격), camera_file (비우면 시뮬 카메라), confirm_tol (믿을 거리
   기준 오차 m, 탐색 노드와 같은 값), laser_yaw_offset_deg, near_correction (라이다, 탐색 노드와 같음)
 방법: 스캔 -> 라이다가 본 물체 격자 (occupancy.LidarView, odom, 모양 무관). 영상마다 그 격자의 로봇 앞쪽을
@@ -39,6 +39,7 @@ from std_msgs.msg import String  # 본 화살표
 from tf2_ros import Buffer, TransformListener  # 라이다 장착 자세
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.arrow_view import view_left  # 더 보이는 거리
 from pinky_wall_parking_maneuver.occupancy import LidarView  # 라이다가 본 물체
 from pinky_wall_parking_maneuver.pose_math import (
     compose,  # 자세 곱
@@ -64,13 +65,14 @@ PARAMS = (
 )
 
 
-def seen_record(arrow, robot, t):
+def seen_record(arrow, robot, t, left=None):
     """Return the lot_arrow/seen record of an Arrow (robot frame) seen at odom pose
-    robot at time t: tail and head moved to odom.
+    robot at time t: tail and head moved to odom, left = view left ahead (m).
     """
     tail, head = (compose(robot, (*p, 0.0))[:2] for p in (arrow.tail, arrow.head))
     return {
         't': round(t, 3),
+        'left': None if left is None else round(left, 4),
         'robot': [round(v, 4) for v in robot],
         'tail': [round(v, 4) for v in tail],
         'head': [round(v, 4) for v in head],
@@ -133,7 +135,10 @@ class LotArrowNode(Node):
             return
         robot = pose_at(self.hist, stamp(msg), self.odom)  # 영상이 찍힌 시각 자세
         for arrow in self.eye.see(rgb, self.track.occluders(robot)):
-            rec = seen_record(arrow, robot, stamp(msg))
+            ends = (arrow.tail, arrow.head)  # 로봇 기준 -> 앞으로 더 보이는 거리
+            e, tol = self.eye, self.p['confirm_tol']
+            left = view_left(e.cam, e.lp, e.far, (0.0, 0.0, 0.0), ends, tol)
+            rec = seen_record(arrow, robot, stamp(msg), left)
             self.pub.publish(String(data=json.dumps(rec)))
 
 

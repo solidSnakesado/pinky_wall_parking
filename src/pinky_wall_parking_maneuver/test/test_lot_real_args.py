@@ -145,3 +145,14 @@ def test_the_arrow_drive_runs_the_arrow_node_on_the_real_camera():
     assert 'lot_arrow' in [n for _, n, _ in seen[0]] and seen[1]['arrow_fix'] is False
     with pytest.raises(ValueError):  # 가운데 주행 없이는 U 턴 뒤 직각 줄 둘 = 오류
         real_nodes(lot, {**ARG, **on, 'center': 'false'}, CAM, YAW)
+
+
+def test_the_free_arrow_lap_runs_the_arrow_node_without_rows():
+    on = {'entry_back': '0.4', 'arrows': 'free'}
+    nodes, drive = real_nodes(load_lot(LOT_FILE, 0.4), {**ARG, **on}, CAM, YAW)
+    assert 'lot_arrow' in [n for _, n, _ in nodes]
+    assert (drive['arrow_free'], drive['arrow_fix'], drive['center']) == (
+        True,
+        False,
+        False,
+    )

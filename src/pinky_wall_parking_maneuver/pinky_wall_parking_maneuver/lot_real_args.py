@@ -11,7 +11,8 @@
 - speed (속도 배율, 기본 1 = 그대로): 주행하는 노드의 속도 파라미터에 기본값 x 배율 (speed_scale),
   park_speed (칸에 넣는 주차 주행만의 배율, 비우면 speed 와 같음)
 - 화살표 주행 (시뮬 lot_sim 과 같은 스위치): entry_back (출발 = 입구 화살표 꼬리 뒤 m, 지도도 이 값으로
-  읽음), arrows (true = 바닥 화살표 보기 노드, fix = 입구 화살표로 지도 자세도 고침), center (차로 가운데를
+  읽음), arrows (true = 바닥 화살표 보기 노드, fix = 입구 화살표로 지도 자세도 고침, free = 지도 없이
+  화살표만 보고 한 바퀴 lot_free), center (차로 가운데를
   달리며 라이다로 줄 고르기, 줄 순서 검사도 이 값). 화살표 노드는 탐색 노드와 같은 핑키 압축 영상·카메라 파일
 - lot_drive 의 lead_min (평행 칸 앞 탐색 시작 최소 앞 거리) = 이 카메라 파일로 화살표·나눔 선을 믿는 거리
   (ArrowEye.far, 탐색 노드의 나눔 선 거리와 같은 계산, 실물 약 0.355 m)
@@ -93,6 +94,7 @@ def real_nodes(lot, arg, cam_file, yaw_off):
         'lead_max': float(arg['lead_max']),
         'entry_back': float(sw['entry_back']),
         'arrow_fix': sw['arrows'].lower() == 'fix',
+        'arrow_free': sw['arrows'].lower() == 'free',
         'center': center,
         'lead_min': ArrowEye(cam_file, DEFAULTS['confirm_tol']).far,
         'laser_yaw_offset_deg': yaw_off,

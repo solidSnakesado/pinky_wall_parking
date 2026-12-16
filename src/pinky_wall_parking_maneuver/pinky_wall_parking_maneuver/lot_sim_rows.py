@@ -162,9 +162,9 @@ def more_nodes(lot, arg, extra, yaw_off, near):
 
 def arrow_nodes(arg, yaw_off, near):
     """Return the lot_arrow node spec (camera + lidar -> floor arrows seen) if arrows
-    is true or fix; the case must have the camera on (a search case).
+    is true, fix or free; the case must have the camera on (a search case).
     """
-    if arg['arrows'].lower() not in ('true', 'fix'):
+    if arg['arrows'].lower() not in ('true', 'fix', 'free'):
         return []
     p = {'use_sim_time': True, 'laser_yaw_offset_deg': yaw_off, 'near_correction': near}
     return [('lot_arrow_node', 'lot_arrow', [], p)]

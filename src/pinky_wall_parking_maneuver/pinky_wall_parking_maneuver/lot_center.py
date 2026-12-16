@@ -83,15 +83,15 @@ class LotCenter(LotReach):
         """
         return self.last_join(np.asarray(self.lot.entry[1], float), yaw)
 
-    def last_join(self, p, yaw):
+    def last_join(self, p, yaw, i=0):
         """Return the farthest map pose on the line through p (2,) heading yaw from
-        which the first U-turn arrow can be joined forward, or None (lane_end, and
-        the row-end approach of lot_arrow_turn).
+        which U-turn arrow i (0 = the first) can be joined forward, or None (lane_end,
+        the row-end approach of lot_arrow_turn, the fallback limit of lot_free).
         """
         route = legs(self.lot)[0]
-        if not route:
+        if len(route) <= i:
             return None
-        line, toward = route[0]
+        line, toward = route[i]
         u, p = np.array([np.cos(yaw), np.sin(yaw)]), np.asarray(p, float)
         tail = p + u * float(u @ (np.asarray(line[0], float) - p))  # 이 선 위 꼬리 옆
         lanes = [r.lane for r in self.lot.rows.values()]  # 칸 줄 경계 (lot_uturn)

@@ -171,10 +171,11 @@ class LotArrow:
         )
         return mean
 
-    def see_arrow(self, tail, head, odom):
+    def see_arrow(self, tail, head, odom, t=None, left=None):
         """One arrow seen by the camera, tail and head (x, y) in odom, at the robot
-        pose odom: record which map arrow it is and how far off the believed map pose
-        puts it (event arrow_seen; arrow None = no map arrow fits). Return the record.
+        pose odom (image time t, view left ahead m): record which map arrow it is and
+        how far off the believed map pose puts it (event arrow_seen; arrow None = no
+        map arrow fits). Return the record.
         """
         if self.odom0 is None:  # 출발 전: 지도 자세 없음
             return None
@@ -189,7 +190,9 @@ class LotArrow:
             and [round(err[0], 4), round(err[1], 4), round(math.degrees(err[2]), 2)],
         )
         rec = self.records[-1]
-        if self.wait is not None and name == 'entry' and not self.fixed:
+        if self.free is not None:  # 화살표만 보고 한 바퀴 (lot_free)
+            self.free_on(tail, head, odom, t, left)
+        elif self.wait is not None and name == 'entry' and not self.fixed:
             self.fix_on(name, err)
         elif name and name != 'entry':
             self.turn_on(name, err)  # U 턴·출구 화살표로 고치기 (lot_arrow_turn)
