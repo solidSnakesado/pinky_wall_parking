@@ -6,7 +6,7 @@
       - 위 차로 N 에 빈 칸 하나 -> 그 칸 주차, N 이 다 차면 라이다로 건너뛰고 평행 줄 -> 평행 주차
       - 위 차로가 다 차면 화살표 넷으로 아래 차로 -> P 빈 칸 주차
       - 다 차면 지금처럼 출구 화살표 머리에서 EXITED (지도 길 안 씀)
-      - N 이 비어 보이지만 탐색이 못 찾으면 (END) 그 탐색 선을 따라 U 턴 화살표를 보고 이어 감
+      - 탐색이 못 찾은 줄의 후진 (N -> 평행 -> U 턴 화살표) 은 test_park_back (노드 주행 흉내)
       가짜 카메라 = 화살표도 사다리꼴 시야 (실물 카메라 계산, test_free_peek) 안에 다 들 때 보임
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q
         src/pinky_wall_parking_maneuver/test/test_free_park.py
@@ -166,15 +166,6 @@ def test_a_full_lot_exits_at_the_exit_arrow_head():
     d = park_lap(set())
     assert not events(d, 'park_row') and not events(d, 'free_map')
     assert d.state == 'EXITED' and d.records[-1]['reason'] == 'free: exit arrow head'
-
-
-def test_a_row_the_search_finds_full_goes_on_along_its_line_to_the_arrows():
-    d = park_lap(set(every('N')), set())  # 라이다는 빈 줄, 탐색은 못 찾음
-    assert events(d, 'park_row_end')
-    assert [r['arrow'] for r in events(d, 'free_arrow')] == list(ALL)
-    assert not events(d, 'free_map') and d.state == 'EXITED'
-    assert not events(d, 'park_back')  # 탐색 선을 따라감 (사용자 12-16 카드)
-    assert len(events(d, 'park_skip')) == 2  # 아래 둘 (평행 줄은 탐색 선 위에서 지나감)
 
 
 def test_the_full_check_needs_an_object_in_every_slot_width():

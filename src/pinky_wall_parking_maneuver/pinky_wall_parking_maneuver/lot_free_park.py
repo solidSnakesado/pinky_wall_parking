@@ -16,8 +16,9 @@
          찬 칸 (사용자 12-16). 올라탄 뒤 남은 선 >= 계획기 runway (짧으면 앞으로 못 감 = 실물 FAIL)
       4. 탐색 선 올라타기 = 엿보기의 가장 가까운 닿는 자리 (near_join). 직각은 올라타는 길에서 탐색 노드를 켬
          (지도 모드 U 턴 올라타기와 같음), 평행은 올라탄 뒤 slot_search 를 켬 (지도 모드 ENTER 끝과 같음)
-      5. 빈 칸 없이 줄 끝 (after_row): 직각 = 그 탐색 선을 따라갈 선으로 삼아 U 턴 화살표를 보며 이어 감,
-         평행 = 노드가 몬 길 끝이라 화살표가 멂 -> 지도 길 U 턴 (대비책, free_map), 마지막 차로 = 그 자리 EXITED
+      5. 빈 칸 없이 줄 끝 (after_row): 반대쪽을 아직 판단 안 한 직각 줄 = 후진해 반대쪽 줄 (lot_free_back),
+         평행 줄 = 후진하며 U 턴 화살표를 봄 (못 보면 지도 길, lot_free_back), 마지막 차로 = 그 자리 EXITED,
+         그 밖의 직각 = 그 탐색 선을 따라갈 선으로 삼아 U 턴 화살표를 보며 이어 감
 실행: 라이브러리 (lot_drive, test_free_park)
 """
 
@@ -25,14 +26,15 @@
 import numpy as np  # 벡터
 
 # --- 이 패키지 ---------------------------------------------------------------------
-from pinky_wall_parking_maneuver.free_geom import clear  # 라이다 빈 거리
+from pinky_wall_parking_maneuver.free_geom import clear  # 길 검사
 from pinky_wall_parking_maneuver.free_rows import row_full  # 다 찬 줄
 from pinky_wall_parking_maneuver.lot_base import SEARCH_NODE, rnd  # 탐색 노드, 기록
 from pinky_wall_parking_maneuver.lot_free import STATES  # 꺾음 횟수 -> 상태 이름
-from pinky_wall_parking_maneuver.lot_peek_moves import NAMES  # 쪽 이름
+from pinky_wall_parking_maneuver.lot_free_back import LotFreeBack  # 줄 끝 후진
+from pinky_wall_parking_maneuver.lot_peek_moves import MOVE, NAMES  # 쪽 이름
 
 
-class LotFreePark:
+class LotFreePark(LotFreeBack):
     """Search and park in the rows the peek found (mixin of LotDrive)."""
 
     fpark = None  # {'perp': (폭, 깊이), 'par': (길이, 폭)} 표준 칸 (탐색 노드와 같음), None = 끔
@@ -54,7 +56,12 @@ class LotFreePark:
             return False
         if self.fdone_line is not self.fline:  # 새 차로
             self.fdone_line, self.fdone = self.fline, set()
+        if self.flook and self.fside not in self.ffound:
+            return False  # 후진해 온 쪽을 곧게 다시 볼 차례 (look_back)
         first = self.fside or 1
+        todo = {(k, v[0]) for k, v in self.ffound.items()} - self.fdone
+        if todo and self.look_back(odom):  # 엿본 쪽이 못 정해졌으면 탐색 전에 다시 봄
+            return True
         for side in (first, -first):
             kind = self.ffound.get(side, (None,))[0]  # 바로잡은 줄 (평행) 은 다시 판단
             if kind and (side, kind) not in self.fdone:
@@ -92,6 +99,7 @@ class LotFreePark:
             )
             return True
         self.fstep, self.park_type, self.search = 'search', self.perp_type, True
+        self.fstart = (tuple(map(float, odom)), side)  # 빈 칸 없으면 돌아올 자리
         self.search_node = f'{SEARCH_NODE}_{NAMES[side]}'
         q = at + u * (float(u @ (r - p)) + end)
         stop = self.to_map((float(q[0]), float(q[1]), goal[2]))
@@ -101,25 +109,36 @@ class LotFreePark:
         return True
 
     def park_step(self, odom):
-        """Return True when the way onto a parallel search line ended: start the
-        parallel search (slot_search drives the row).
+        """Return True when the way onto a parallel search line ended (start the
+        parallel search, slot_search drives the row) or the back drive ended (go on
+        with the peek moves left: the other side).
         """
-        if self.fpark is None or self.fstep != 'park_join' or not self.follow.done:
+        if self.fpark is None or not self.follow.done:
             return False
-        self.fstep = 'search'
+        if self.fstep == 'back':  # 반대쪽 옮김 자리로 왔으면 그 옮김은 함
+            self.fmode, self.fstep = 'arrow', 'peek'
+            done = (self.fside, MOVE) if self.fside else None
+            self.fmoves = [m for m in self.fmoves if m[1:] != done]
+            self.peek_step(odom) or self.free_leg(odom, 'free_leg')
+            return True
+        if self.fstep != 'park_join':
+            return False
+        self.fstep, self.fpar = 'search', tuple(map(float, odom))  # 후진 한도
         self.calls.append('slot_search/start')
         self.go('PAR_SEARCH', 'search_start')
         return True
 
     def after_row(self, reason, odom):
-        """Row searched to its end without a free slot (file header 5)."""
+        """Row searched to its end without a free slot (file header 5, 6)."""
         if self.fpark is None or self.fmode != 'park':
             return super().after_row(reason, odom)
         self.record('park_row_end', reason=reason)
+        if self.park_back(reason, odom):
+            return None
         if self.fturns >= 2:
             return self.go('EXITED', 'exited', reason=f'free: last row end ({reason})')
-        if not self.search:  # 평행: 탐색 노드가 몬 길 끝 = 화살표 선에서 멂 -> 지도 길
-            return self.free_map(odom, f'parallel row end ({reason})')
+        if not self.search:  # 평행: 탐색 선 따라 후진하며 U 턴 화살표 (못 보면 지도 길)
+            return self.turn_back(reason, odom)
         p = np.asarray(self.to_odom(self.line[1])[:2], float)  # 탐색 선을 따라갈 선으로
         self.state, self.search, self.line = STATES[min(self.fturns, 2)], False, None
         self.fmode, self.fline = 'arrow', (p, self.fline[1])

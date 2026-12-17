@@ -57,6 +57,10 @@ class LotFreePeek(LotPeekMoves):
     fmoves, fside = (), 0  # 남은 옮김 [(옆 m, 쪽, MOVE | DWELL)], 지금 옮기는 쪽
     fpre, fpre_line = {}, None  # 새 선에 올라타는 동안 쪽마다 판단이 난 장 수, 그 선
     frows, ffound = None, None  # 쪽 -> 모은 판단 / 확정 (종류, 입구 옆 거리)
+    ffirst, flook = (
+        {},
+        0.0,
+    )  # 쪽 -> 처음 판단 난 자세 / 후진해 다시 볼 길이 (lot_free_back)
 
     def use_peek(self, far, reach):
         self.fpeek = (float(far), float(reach))
@@ -87,6 +91,7 @@ class LotFreePeek(LotPeekMoves):
             return True
         if self.fpeeked is not self.fline:  # 새 차로: 엿보기 시작
             self.fpeeked, self.frows, self.ffound = self.fline, {1: [], -1: []}, {}
+            self.ffirst = {}
             room, far, a = self.peek_room(odom), self.fpeek[0], self.peek_shift()
             if a <= 0.0 or room < 3 * far:
                 self.record('peek_skip', room=rnd(min(room, 9.0)), shift=rnd(a))
@@ -103,7 +108,8 @@ class LotFreePeek(LotPeekMoves):
             if side and side in self.ffound:
                 continue  # 이미 찾은 쪽
             if kind == DWELL:
-                if side == self.fside and self.peek_dwell(odom, side):
+                reach, self.flook = self.flook, 0.0
+                if side == self.fside and self.peek_dwell(odom, side, reach):
                     return True  # 지금 옮겨 와 있는 쪽만 곧게 더 봄
                 continue
             if self.peek_room(odom) < 2 * self.fpeek[0]:
@@ -116,6 +122,10 @@ class LotFreePeek(LotPeekMoves):
                 m for m in self.fmoves if m[1:] != (side, DWELL)
             ]  # 못 옮긴 쪽
         self.fmoves = ()
+        if self.fstep == 'peek' and self.look_back(
+            odom
+        ):  # 못 정한 쪽 다시 (lot_free_back)
+            return True
         if self.fstep == 'peek' and self.peek_back(odom):
             return True
         if self.fstep == 'peek':
@@ -141,13 +151,18 @@ class LotFreePeek(LotPeekMoves):
             return
         if self.frows is None or self.fpeeked is not self.fline:
             return
-        if self.fstep not in ('peek', 'leg'):
+        if self.fstep not in (
+            'peek',
+            'leg',
+            'back',
+        ):  # back = 줄 끝 후진 (lot_free_park)
             return
         for side, mark in marks.items():
             was = self.ffound.get(side)
             if was and was[0] == 'par':
                 continue
             self.frows[side].append(mark)
+            self.ffirst.setdefault(side, tuple(map(float, robot)))
             depth = self.op.body_x[1] - self.op.body_x[0]  # 가장 얕은 칸 = 몸 길이
             fix = row_fix(self.frows[side], was, k, tol, depth)  # 몸 길이 안 = 차로 선
             got = fix if was else row_found(self.frows[side], k, tol)

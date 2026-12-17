@@ -92,12 +92,13 @@ class LotFreeMap:
         self.drive('TO_EXIT', 'to_exit', gears, goal)
 
     def free_gather(self):
-        """Return True if a seen arrow is gathered now: on the lap's straights, or on
-        the map way's straight to the exit.
+        """Return True if a seen arrow is gathered now: on the lap's straights (and
+        the back after a parallel row, lot_free_back), or on the map way's straight to
+        the exit.
         """
         if self.fmode == 'map':
             return self.state == 'TO_EXIT'
-        return self.fmode == 'arrow' and self.fstep in ('leg', 'peek')
+        return self.fmode == 'arrow' and self.fstep in ('leg', 'peek', 'turn_back')
 
     def free_back(self, odom):
         """Back from the map way to the arrows, on the map straight to the exit (the

@@ -109,13 +109,14 @@ class LotPeekMoves:
         )
         return True
 
-    def peek_dwell(self, odom, side):
-        """Drive straight on at the side offset reached, up to far (one far stays for
-        the end arrow). Return True if it drives now.
+    def peek_dwell(self, odom, side, reach=0.0):
+        """Drive straight on at the side offset reached, up to far (reach if given =
+        the way backed to look again; one far stays for the end arrow). Return True
+        if it drives now.
         """
         (p, u), r = self.fline, np.asarray(odom[:2], float)
         far, cp = self.fpeek[0], self.free_slow()
-        d = min(far, self.peek_room(odom) - far)
+        d = min(reach or far, self.peek_room(odom) - far)
         if d < cp.step:
             self.record('peek_dwell_skip', side=NAMES[side], room=rnd(d + far))
             return False
