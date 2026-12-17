@@ -5,8 +5,8 @@
 
 역할: 줄을 못 찾았을 때 선이 안 보였는지, 판단이 갈렸는지, 확정 수 (6 장, 5 mm) 에 못 미쳤는지 가린다.
 방법: bag 의 /lot_arrow/lines (odom 선 + 찍힌 자세) 와 /lot_drive/debug (지도 자세 기록) 를 읽음.
-      - odom -> 지도 = lot_base.to_map: 출발 기록 (free_start) 지도 자세 + 그 전 마지막 선 기록 odom 자세
-      - 차로 선 = 지도 차로 가운데 (ENTER y 1.135 -x 쪽, TO_EXIT y 0.37 +x 쪽) 로 근사 (노드는 본 화살표 선)
+      - odom -> 지도 = lot_base.to_map: 출발 기록 (free_start, 없으면 첫 기록) + 그 전 선 기록 odom
+      - 차로 선 = 지도 차로 가운데 (ENTER y 1.135, TO_EXIT y 0.37) 근사, --arrows = 본 화살표 선 (노드)
       - 영상마다 그 차로의 쪽별 free_rows.row_marks 판단, 그쪽 선 수 (offset 밖), 직각 가까운 끝들
       - 끝에 쪽별 판단 모음 + 노드와 같은 확정 규칙 (row_found 처음 확정, row_fix 평행 바로잡기) 결과
       - --replay: 기록된 선 대신 같은 영상 (/camera/image_raw/compressed, 선 기록과 찍힌 시각 같은 장) 을 지금
@@ -14,8 +14,7 @@
         --polarity bright: 밝은 띠 (흰 선) 만 선으로 봄. --save 폴더: 판단이 난 장마다 영상에 본 선
         (보라) 과 끝 (초록 = 진짜 끝, 빨강 = 잘린 끝) 을 그려 저장 (--all 이면 모든 장)
 실행: cd ~/pinky_arrow_check && source install/setup.bash &&
-      PYTHONNOUSERSITE=1 python3 tools/real/peek_rows_check.py ~/bags/<녹화 폴더>
-        [--replay [--save 폴더]]
+      PYTHONNOUSERSITE=1 python3 tools/real/peek_rows_check.py ~/bags/<녹화> [--arrows]
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
@@ -33,6 +32,7 @@ import numpy as np  # 벡터
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bag_msgs import dec_image, dec_string  # noqa: E402
 from bag_read import read_mcap  # noqa: E402
+from peek_lanes import arrow_lanes  # noqa: E402
 from pinky_wall_parking_maneuver.free_rows import (  # noqa: E402
     row_fix,
     row_found,
@@ -143,25 +143,25 @@ def main():
     ap.add_argument('--camera', default=CAM, help='카메라 파일 (--replay)')
     ap.add_argument('--save', default='', help='판단 난 장 그림 폴더 (--replay)')
     ap.add_argument('--polarity', default='', help='선 밝기 바꿔 보기 (--replay)')
+    ap.add_argument('--arrows', action='store_true', help='차로 선 = 본 화살표 (노드)')
     a = ap.parse_args()
     debug = records(a.bag, '/lot_drive/debug')
     lines, eye = records(a.bag, '/lot_arrow/lines'), None
     if a.replay:
         lines, eye = replayed(a.bag, lines, a.camera, a.polarity)
-    if a.save:
-        os.makedirs(a.save, exist_ok=True)
-    first = next(r for r in debug if r.get('event') == 'free_start')
+    os.makedirs(a.save, exist_ok=True) if a.save else None
+    first = next((r for r in debug if r.get('event') == 'free_start'), debug[0])
     start = tuple(first['pose'])
     before = [r for r in lines if r['t'] <= first['t']] or lines[:1]
     odom0 = tuple(before[-1]['robot'])
-    rows = states(debug)
+    rows, lanes = states(debug), arrow_lanes(debug, LANES) if a.arrows else LANES
     print(f'[peek] 선 기록 {len(lines)} 장, 출발 {start}, odom0 {odom0}')
     marks = {}
     for r in lines:
         st = state_at(rows, r['t'])
-        if st not in LANES:
+        if st not in lanes:
             continue
-        p, u = (np.asarray(v, float) for v in LANES[st])
+        p, u = (np.asarray(v, float) for v in lanes[st])
         robot = compose(start, relative(odom0, tuple(r['robot'])))
         segs = []
         for v in r['lines']:
