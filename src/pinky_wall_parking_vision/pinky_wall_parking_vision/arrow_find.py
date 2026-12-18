@@ -34,6 +34,7 @@ import numpy as np  # 배열
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_vision.camera_model import load_camera  # 로봇별 카메라 파일
+from pinky_wall_parking_vision.floor_lines import floor_lines  # 엿보기용 바닥 선
 from pinky_wall_parking_vision.line_extract import (
     ExtractParams,  # 선 뽑기 파라미터
     line_top,  # 선 칸 마스크
@@ -134,6 +135,16 @@ class ArrowEye:
         by the lidar (line_slot.occluder_mask boxes, robot frame): their pixels and
         the floor behind them are hidden first, so white on an object is no arrow.
         """
+        return self.look(rgb, boxes)[0]
+
+    def look(self, rgb, boxes=None):
+        """Return (Arrow list, floor lines) of an RGB image (robot frame, m). Lines =
+        floor_lines: [((x0, y0), (x1, y1), (end0, end1))] cut at the trusted range far,
+        end = a true line end (the arrow lap looks for the parking rows with them,
+        lot_free_peek).
+        """
         occ = occluder_mask(boxes or [], self.cam, self.lp)
         top = line_top(rgb, occ, self.cam, self.lp, self.xp)
-        return find_arrows(top, fit_lines(top, self.lp), self.lp, self.far, self.ap)
+        lines = fit_lines(top, self.lp)
+        arrows = find_arrows(top, lines, self.lp, self.far, self.ap)
+        return arrows, floor_lines(lines, self.cam, self.lp, self.far, occ)

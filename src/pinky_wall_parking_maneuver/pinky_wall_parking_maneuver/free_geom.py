@@ -51,10 +51,12 @@ def arrow_hit(tail, head):
 
 
 def agreeing(hits, tol):
-    """Return the largest group (Mx5 array, M may be 0) of the sightings hits whose
-    heads all lie within tol of the group mean head.
+    """Return the largest group (M rows, M may be 0) of the sightings hits (rows whose
+    first two values are the place, e.g. the head) whose places all lie within tol of
+    the group mean place.
     """
-    h = np.asarray(hits, float).reshape(-1, 5)
+    h = np.asarray(hits, float)
+    h = h.reshape(len(h), -1) if len(h) else h.reshape(0, 2)  # 앞 두 값 = 모을 자리
     best = h[:0]
     for seed in h:
         near = np.hypot(*(h[:, :2] - seed[:2]).T) <= tol

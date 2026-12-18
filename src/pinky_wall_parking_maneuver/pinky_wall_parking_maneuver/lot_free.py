@@ -40,7 +40,9 @@ from pinky_wall_parking_maneuver.lot_arrow import (
     known_arrows,  # 지도 화살표
 )
 from pinky_wall_parking_maneuver.lot_base import rnd  # 기록 반올림
+from pinky_wall_parking_maneuver.lot_free_corner import LotFreeCorner  # 모서리
 from pinky_wall_parking_maneuver.lot_free_map import LotFreeMap  # 지도 쓰는 곳
+from pinky_wall_parking_maneuver.lot_free_peek import LotFreePeek  # 칸 줄 엿보기
 from pinky_wall_parking_maneuver.lot_free_slow import LotFreeSlow  # 보면 느리게
 from pinky_wall_parking_maneuver.lot_route import (
     at_speed,  # 탐색 속도
@@ -53,7 +55,7 @@ STATES = ('ENTER', 'UTURN', 'TO_EXIT')  # 꺾음 0 / 1 / 2 번 뒤 (기록용 �
 SAME = (lambda q: q, lambda q: q)  # odom 그대로 (join_line 의 지도 변환 자리)
 
 
-class LotFree(LotFreeSlow, LotFreeMap):
+class LotFree(LotFreeSlow, LotFreeCorner, LotFreePeek, LotFreeMap):
     """Arrow-only lap (mixin of LotDrive, uses its attributes)."""
 
     free = None  # (k, tol): 켜짐, None = 끔
@@ -94,8 +96,10 @@ class LotFree(LotFreeSlow, LotFreeMap):
         gears = forward(odom, goal, self.free_slow())
         if not gears:
             return self.free_map(odom, 'no forward path along the arrow line')
-        self.fstep, self.fhits = 'leg', []
-        self.slow_clear()
+        if self.fstep != 'peek':  # 엿보기 (같은 선) 에서 이어지면 모은 화살표 장 유지
+            self.fhits = []
+            self.slow_clear()
+        self.fstep = 'leg'
         state = STATES[min(self.fturns, 2)]
         self.drive(
             state,
@@ -158,13 +162,13 @@ class LotFree(LotFreeSlow, LotFreeMap):
         room = clear(self.points, head, u, self.op)
         if self.points is None or not len(self.points):
             return self.free_map(odom, 'no lidar points to check the turn')
-        reach = (
-            room
-            if math.isfinite(room)
-            else float(np.hypot(*(np.asarray(self.points)[:, :2] - head).T).max())
-        )
-        gears, goal = join_line(
-            odom, odom, SAME, np.array([tail, head]), head + u * reach, self.free_slow()
+        far = np.hypot(*(np.asarray(self.points)[:, :2] - head).T).max()
+        reach = room if math.isfinite(room) else float(far)
+        line, cp = np.array([tail, head]), self.free_slow()  # 곧게 = 가까운 자리
+        gears, goal = (
+            join_line(odom, odom, SAME, line, head + u * reach, cp)
+            if turn
+            else self.near_join(odom, tail, u, reach) or (None, None)
         )
         if gears is not None and body_hits(gears, self.points, self.op):
             gears = None
@@ -189,8 +193,8 @@ class LotFree(LotFreeSlow, LotFreeMap):
             return False
         if self.fend:
             self.go('EXITED', 'exited', reason='free: exit arrow head')
-        elif self.fstep == 'join':
-            self.free_leg(odom, 'free_leg')
+        elif self.fstep in ('join', 'peek'):  # 새 차로면 먼저 엿보기 (lot_free_peek)
+            self.peek_step(odom) or self.free_leg(odom, 'free_leg')
         else:
             self.free_map(odom, 'no arrow confirmed on the way')
         return True

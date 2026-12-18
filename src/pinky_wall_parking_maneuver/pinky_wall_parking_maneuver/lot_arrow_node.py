@@ -8,9 +8,15 @@
 - 구독 : 영상 (image_topic, compressed = true 면 CompressedImage, reliable depth 1), odom,
   scan
 - 발행 : lot_arrow/seen (String JSON: t 영상 시각, robot 그 시각 odom 자세, tail·head odom (x, y),
-  score, left 지금 방향으로 더 가도 화살표가 보이는 거리 m (arrow_view))
+  score, left 지금 방향으로 더 가도 화살표가 보이는 거리 m (arrow_view)),
+  lot_arrow/lines (처리한 영상마다: t, robot, lines 믿을 거리에서 자른 바닥 직선 [x0, y0, x1, y1,
+  끝0, 끝1] odom, 끝 1 = 진짜 선 끝 (floor_lines), short 선 뽑기가 잡는 가장 짧은 선 m;
+  화살표 한 바퀴의 엿보기가 칸 줄을, lot_free_corner 가 꺾음 화살표 모서리를 찾는 데 씀. 한 영상의
+  seen 을 lines 보다 먼저 보냄)
 - 파라미터: image_period (s, 영상 처리 간격), camera_file (비우면 시뮬 카메라), confirm_tol (믿을 거리
-  기준 오차 m, 탐색 노드와 같은 값), laser_yaw_offset_deg, near_correction (라이다, 탐색 노드와 같음)
+  기준 오차 m, 탐색 노드와 같은 값), laser_yaw_offset_deg, near_correction (라이다, 탐색 노드와 같음),
+  line_polarity (선 밝기: auto = 장마다 밝은/어두운 띠를 고름 (탐색과 같음), bright = 흰 선만. 엿보기를 켜면
+  lot_real 이 bright: 흰 칸 선이 화면에 없을 때 auto 가 어두운 띠를 골라 판 사이 틈·화면 끝을 선으로 잡음, 12-16)
 방법: 스캔 -> 라이다가 본 물체 격자 (occupancy.LidarView, odom, 모양 무관). 영상마다 그 격자의 로봇 앞쪽을
       가림 상자로 (탐색 노드와 같은 규칙) ArrowEye.see (물체·그 뒤 가림 -> 선 마스크 -> 직선 -> 머리 검사,
       화살표 전체가 믿을 거리 안일 때만) -> 영상이
@@ -22,6 +28,7 @@
 # --- 표준 라이브러리 ---------------------------------------------------------------
 import json  # 발행 글
 from collections import deque  # odom 기록
+from dataclasses import replace  # 선 뽑기 값 바꾸기
 
 # --- ROS 2, 비전 패키지 ------------------------------------------------------------
 from cv_bridge import CvBridge  # 영상 변환
@@ -61,6 +68,7 @@ PARAMS = (
     ('image_period', 0.2),
     ('laser_yaw_offset_deg', 0.0),
     ('near_correction', False),
+    ('line_polarity', 'auto'),
     *((n, DEFAULTS[n]) for n in ('confirm_tol', 'camera_file')),
 )
 
@@ -85,6 +93,7 @@ class LotArrowNode(Node):
         super().__init__('lot_arrow')
         self.p = p = {n: self.declare_parameter(n, v).value for n, v in PARAMS}
         self.eye, self.bridge = ArrowEye(p['camera_file'], p['confirm_tol']), CvBridge()
+        self.eye.xp = replace(self.eye.xp, polarity=p['line_polarity'])
         self.odom, self.hist, self.img_t = None, deque(maxlen=600), -1e9
         self.track, self.lidar = LidarView(), None  # 물체 격자 (odom), 장착 자세
         self.buf = Buffer()
@@ -93,6 +102,7 @@ class LotArrowNode(Node):
             LaserScan, 'scan', self.on_scan, qos_profile_sensor_data
         )
         self.pub = self.create_publisher(String, 'lot_arrow/seen', 10)
+        self.lines_pub = self.create_publisher(String, 'lot_arrow/lines', 10)  # 바닥 선
         self.create_subscription(Odometry, 'odom', self.on_odom, 10)
         self.create_subscription(
             CompressedImage if p['compressed'] else Image,
@@ -134,12 +144,23 @@ class LotArrowNode(Node):
         if rgb is None:
             return
         robot = pose_at(self.hist, stamp(msg), self.odom)  # 영상이 찍힌 시각 자세
-        for arrow in self.eye.see(rgb, self.track.occluders(robot)):
-            ends = (arrow.tail, arrow.head)  # 로봇 기준 -> 앞으로 더 보이는 거리
-            e, tol = self.eye, self.p['confirm_tol']
-            left = view_left(e.cam, e.lp, e.far, (0.0, 0.0, 0.0), ends, tol)
+        arrows, lines = self.eye.look(rgb, self.track.occluders(robot))
+        ends = [  # [x0, y0, x1, y1, 끝0, 끝1] odom, 끝 = 진짜 선 끝 (floor_lines)
+            [round(v, 4) for p in (a, b) for v in compose(robot, (*p, 0.0))[:2]]
+            + [int(e) for e in real]
+            for a, b, real in lines
+        ]
+        e, tol = self.eye, self.p['confirm_tol']
+        for (
+            arrow
+        ) in arrows:  # 화살표 먼저 (같은 영상의 모서리는 그 뒤, lot_free_corner)
+            tips = (arrow.tail, arrow.head)  # 로봇 기준 -> 앞으로 더 보이는 거리
+            left = view_left(e.cam, e.lp, e.far, (0.0, 0.0, 0.0), tips, tol)
             rec = seen_record(arrow, robot, stamp(msg), left)
             self.pub.publish(String(data=json.dumps(rec)))
+        rec = {'t': round(stamp(msg), 3), 'robot': [round(v, 4) for v in robot]}
+        rec.update(lines=ends, short=e.lp.min_len)  # short = 가장 짧게 잡는 선
+        self.lines_pub.publish(String(data=json.dumps(rec)))
 
 
 def main(args=None):
