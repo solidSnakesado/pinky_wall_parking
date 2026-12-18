@@ -158,7 +158,7 @@ def test_the_free_arrow_lap_runs_the_arrow_node_without_rows():
         False,
     )
     assert drive['peek_reach'] == 0.0  # peek 안 켜면 엿보기 없음 (1 단계 그대로)
-    assert 'line_polarity' not in dict((n, p) for _, n, p in nodes)['lot_arrow']
+    assert 'line_polarity' not in {n: p for _, n, p in nodes}['lot_arrow']
 
 
 def test_the_peek_switch_gives_the_view_edge_only_on_the_free_lap():
