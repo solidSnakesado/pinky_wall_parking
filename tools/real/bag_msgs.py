@@ -1,7 +1,8 @@
 """tools/real/bag_msgs.py - ROS 메시지 CDR 풀기
 
 역할: bag 의 메시지 바이트 (CDR) 를 파이썬 값으로 푼다 (dec_string, dec_odom, dec_scan, dec_pose_stamped,
-      dec_path, dec_vec3_stamped, dec_pose_array, dec_image, dec_twist, dec_tf).
+      dec_path, dec_vec3_stamped, dec_pose_array, dec_image, dec_raw_image, dec_twist,
+      dec_tf).
       (bag_decode.py 에서 나눔, 파일 200 줄 규칙)
 """
 
@@ -79,6 +80,20 @@ def dec_image(d):
     c.string()  # format
     n = c.get('I', 4)[0]
     return t, c.d[c.o : c.o + n]
+
+
+def dec_raw_image(d):
+    """Return (time, pixels (height, width, channels) uint8, encoding) of an
+    uncompressed sensor_msgs/Image.
+    """
+    c = Cdr(d)
+    t, _ = c.header()
+    h, w = c.get('II', 4)
+    enc = c.string()
+    c.get('B', 1)  # is_bigendian
+    c.get('I', 4)  # step
+    n = c.get('I', 4)[0]
+    return t, np.frombuffer(c.d, np.uint8, n, c.o).reshape(h, w, -1), enc
 
 
 def dec_twist(d):

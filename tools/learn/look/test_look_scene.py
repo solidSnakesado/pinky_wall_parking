@@ -32,7 +32,7 @@ def test_every_side_draws_no_row_parallel_and_perpendicular_rows():
 
 def test_row_lines_and_objects_follow_the_row():
     for lane in lanes(100):
-        boxes = [o['box'] for o in lane.scene.objects]
+        boxes = [o['box'] for o in lane.scene.objects if 'extra' not in o]
         assert len(boxes) == sum(len(r.taken) for r in lane.rows.values() if r)
         for r in filter(None, lane.rows.values()):
             along = [ln for ln in r.lines if ln[0][1] == ln[1][1]]  # 차로와 나란한 선
@@ -63,12 +63,12 @@ def test_the_view_is_narrow_near_and_wide_far():
 
 
 def one_row(side_spec, taken=()):
-    cfg = {**CFG, 'presets': {'t': {'length': 1.5, **side_spec}}}
+    cfg = {**CFG, 'presets': {'t': {'length': 1.5, 'back': 0.0, **side_spec}}}
     cfg = {**cfg, 'lane': {**CFG['lane'], 'arrows': [0, 0], 'lateral': [0.0, 0.0]}}
     lane = sample_lane(np.random.default_rng(1), cfg, 't')
     for r in filter(None, lane.rows.values()):
         r.taken = tuple(taken)
-    lane.scene.objects = lane.scene.objects if taken else []
+    lane.scene.objects = [o for o in lane.scene.objects if taken and 'extra' not in o]
     return lane, Mosaic(VIEW, lane, cfg, np.random.default_rng(2))
 
 

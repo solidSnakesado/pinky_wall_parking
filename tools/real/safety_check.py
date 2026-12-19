@@ -92,7 +92,7 @@ def stale_part(ev):
 
 def guard_part(ev, tfs, laser_yaw):
     """Print per-scan front box results while the robot moves."""
-    od = np.array([o for o in ev['odom']])
+    od = np.array(list(ev['odom']))
     od[:, 3] = np.unwrap(od[:, 3])
     cmd_t = np.array([t for t, _ in ev['cmd']])
     cmd_v = np.array([c[0] for _, c in ev['cmd']])

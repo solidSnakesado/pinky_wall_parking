@@ -23,6 +23,7 @@ SLOT = os.path.join(HERE, '../slot')  # 칸 인식 학습 도구 (합성 장면,
 sys.path[:0] = [HERE, SLOT] + [
     os.path.join(REPO, 'src/pinky_wall_parking_' + p) for p in ('maneuver', 'vision')
 ]  # 빌드 없이 패키지
+from look_around import around, objects  # noqa: E402  세워진 것
 from synth_scene import Scene, uni  # noqa: E402  바닥 장면
 
 SIDES = (1, -1)  # 왼쪽, 오른쪽
@@ -69,6 +70,7 @@ class Lane:
     scene: Scene  # 바닥 장면 (선, 밝기, 물체)
     lateral: float  # 로봇이 차로 가운데에서 벗어난 옆 거리
     lead: float  # 붙은 자리에서 칸 시작까지 이만큼 앞이어야 잡음
+    start: float = 0.0  # 출발 자리 (차로 시작 0 보다 뒤 = 음수: 입구 밖에서 들어옴)
 
 
 def row_lines(row, back=True, front=False):
@@ -114,30 +116,6 @@ def make_row(rng, side, c, spec=None):
     back, front = rng.random() < k['back_p'], rng.random() < k['front_p']
     row.lines = row_lines(row, back, front)
     return row
-
-
-def objects(rng, row, oc, look):
-    """Return the standing boxes (synth_scene object dicts) in the taken slots."""
-    out = []
-    for k in row.taken:
-        sx = row.pitch * uni(rng, look['fill'])
-        sy = row.depth * uni(rng, look['fill'])
-        cx = row.slot_x(k) + row.pitch / 2 + rng.uniform(-1, 1) * (row.pitch - sx) / 2
-        cy = row.side * (row.ent + row.depth / 2)
-        mortar = None
-        if rng.random() < oc['mortar_p']:
-            mortar = tuple(uni(rng, oc[n]) for n in ('mortar_pitch', 'mortar_w'))
-            mortar += (uni(rng, oc['mortar_gray']),)
-        out.append(
-            {
-                'box': (cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2),
-                'gray': uni(rng, oc['gray']),
-                'h': uni(rng, look['height']),
-                'mortar': mortar,
-                'hidden': True,
-            }
-        )
-    return out
 
 
 def arrow(x, c):
@@ -189,6 +167,8 @@ def sample_lane(rng, cfg, preset=None):
     for r in rows.values():
         if r:
             sc.objects += objects(rng, r, cfg['synth']['objects'], cfg['object'])
-    return Lane(
-        length, rows, sc, uni(rng, lc['lateral']), uni(rng, cfg['approach']['lead'])
-    )
+    start = -(pre['back'] if 'back' in pre else uni(rng, lc['back']))
+    far = cfg['object']['lidar_range']  # 라이다에 보이는 데까지 둘레를 채움
+    sc.objects += around(rng, rows, (start - far, length + far), length, cfg)
+    lead = uni(rng, cfg['approach']['lead'])
+    return Lane(length, rows, sc, uni(rng, lc['lateral']), lead, start)
