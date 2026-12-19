@@ -18,6 +18,7 @@
          그러면 평행 선 위에서 줄 끝을 맞아 첫 꺾음 화살표 머리가 카메라 밖 (12-15 실물) -> 다 찬 차로는
          가운데로 끝까지 가서 화살표를 봄 (사용자 12-15)
       5. 차로 끝까지 고르지 못함 = 이 차로에 빈 칸 없음 -> 입구 차로는 U 턴 (after_row), 출구 차로는 EXITED
+      6. use_brain 이면 1~4 의 고르기만 학습 모델이 함 (lot_brain). 라이다 칸 보기·지나감 기록은 그대로.
       판단은 로봇이 라이다 격자 하나 (lot_look) 만큼 움직일 때마다. 상태 이름은 지도 길 그대로 (입구 차로
       ENTER, 출구 차로 TO_EXIT).
 실행: 라이브러리 (lot_drive, lot_lower, test_lot_center, test_lot_lower)
@@ -27,6 +28,7 @@
 import numpy as np  # 벡터
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.lot_brain import LotBrain  # 모델이 고르기
 from pinky_wall_parking_maneuver.lot_reach import LotReach  # 닿는지 계산
 from pinky_wall_parking_maneuver.lot_route import (
     at_speed,  # 탐색 속도
@@ -37,7 +39,7 @@ from pinky_wall_parking_maneuver.lot_route import (
 )
 
 
-class LotCenter(LotReach):
+class LotCenter(LotBrain, LotReach):
     """Lane-center drive that picks the row from the lidar look (mixin of LotDrive)."""
 
     eye = None  # (줄 이름, 진행 yaw) -> {칸: free / taken / unseen}, None = 끔
@@ -72,6 +74,7 @@ class LotCenter(LotReach):
         pose the robot must pass before it picks (None = now).
         """
         self.lane, self.yaw, self.at = list(names), yaw, None
+        self.lane_way = way[2]  # 차로 끝 (모델 후진 뒤 다시 달릴 곳)
         self.lane_out, self.lane_after = out, after
         self.record('start', rule='center: pick the row from the lidar look')
         state, gears, end = way
@@ -110,6 +113,10 @@ class LotCenter(LotReach):
         EXITED on the exit lane).
         Return True when the lane center drive ended this tick.
         """
+        if self.brain_wait is not None:  # 모델이 고른 줄 끝: 답 기다림 (lot_brain_row)
+            return self.brain_row_step(odom)
+        if self.brain_resume(odom):  # 모델 후진이 끝남: 차로 끝까지 다시
+            return False
         if self.follow.done:  # 차로 끝: 고른 줄 없음
             self.lane, why = None, 'center: no reachable free slot on the lane'
             if self.lane_out:
@@ -138,6 +145,8 @@ class LotCenter(LotReach):
                 elif self.reach(name, slot, nxt) is None:  # 마지막 자리
                     order = (name not in self.lot.perp, self.lane.index(name))
                     last.append((state != 'free', ahead, order, name, slot))
+        if self.brain is not None:  # 모델이 고름 (lot_brain)
+            return self.brain_step(odom, looks)
         if not last:
             return False
         unseen, _, _, name, slot = min(last)

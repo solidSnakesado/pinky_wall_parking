@@ -12,6 +12,7 @@ U 턴 마지막 구간에서 U 턴 뒤 차로 (출구 차로) 를 어떻게 달�
       2. 빈 칸은 없고 모르는 칸 (unseen) 이 있으면 같은 규칙으로 그 줄로 바로 (카메라가 판단)
       3. 모두 찬 칸이면 가운데 선에 올라서서 출구 화살표 머리까지 가운데 주행 (lot_center, TO_EXIT). 그 칸들은
          지나감. 돌아서 선에 올라서기 전에는 줄을 고르지 않음 (도는 중 주차 없음)
+      4. 모델이 줄을 고르면 (use_brain) 1, 2 는 안 함 = 바로 올라서야만 닿는 칸은 지나침 (모델은 차로 위에서만 고름)
       한계: 한 줄로 붙으면 그 줄 끝까지 (다른 줄 뒤쪽 빈 칸은 못 봄, 입구 차로와 같음)
 실행: 라이브러리 (lot_uturn, test_lot_lower)
 """
@@ -58,7 +59,12 @@ class LotLower:
         }
         self.yaw, self.passed = heading(self.lot.out)[1], set()
         looks = {n: self.eye(n, self.yaw) for n in names}
-        early = self.early(names, looks, center[1], joins)
+        # 모델이 고르면 (lot_brain) U 턴에서 바로 붙기도 안 함: 줄 고르기는 모두 차로 위 모델
+        early = (
+            None
+            if self.brain is not None
+            else self.early(names, looks, center[1], joins)
+        )
         if early:
             unseen, _, _, name, slot = min(early)  # 빈 칸 먼저, 그다음 가까운 칸
             rule = 'unseen slot: camera decides' if unseen else f'free slot {slot}'

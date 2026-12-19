@@ -11,7 +11,9 @@
       탐색 끔 (주차 노드가 정답 칸을 파라미터로 받음 = 센서 오차 없는 칸, 3b 에서 탐색으로 바뀜),
       perp_park 노드, 전방 (front) +1 / 후방 (rear) -1, 정렬 (빼었다 다시 넣기) 최대 1 번
 - 칸 후보 잡음 seed (noise_seed): cand_noise true 면 crc32(조건 + seed), 아니면 -1 (끔)
-- lot_drive 노드 파라미터 (drive_params): 줄 이름 rows 는 launch 가 글자로 고정해 따로 넣음
+- lot_drive 노드 파라미터 (drive_params): 줄 이름 rows 는 launch 가 글자로 고정해 따로 넣음.
+  lead_min (평행 칸 앞 탐색 시작 최소 앞 거리) = 시뮬 카메라로 나눔 선을 믿는 거리 (ArrowEye.far, 실물 launch
+  lot_real_args 와 같은 계산). 12-18 try6: 빠져 있어 0 -> 탐색이 칸 앞 선 바로 앞에서 시작해 B 를 못 봄
 - 출발 흔들기: seed 가 있으면 x, y 각 ±jitter_xy m, 방향 ±jitter_deg deg 안에서 고르게 (같은 seed = 같은 출발)
 실행: 라이브러리 (lot_sim.launch.py)
 """
@@ -20,6 +22,9 @@
 import math  # 각도
 import random  # 출발 흔들기
 import zlib  # 잡음 seed (조건 + 회차)
+
+# --- 외부 라이브러리 ---------------------------------------------------------------
+from pinky_wall_parking_vision.arrow_find import ArrowEye  # 카메라 믿을 거리
 
 # --- 이 패키지 ---------------------------------------------------------------------
 from pinky_wall_parking_maneuver.lot_map import (
@@ -35,6 +40,7 @@ from pinky_wall_parking_maneuver.lot_perp import (
     perp_start,  # 직각 시험 출발 (3a)
     search_line,  # 직각 탐색 길 (3b)
 )
+from pinky_wall_parking_maneuver.search_params import DEFAULTS  # 카메라 파일, 허용 오차
 from pinky_wall_parking_maneuver.slot_goal import bits_of  # 칸 끝 -> 비트
 
 GEARS = {'front': 1, 'rear': -1}  # 직각 진입 기어
@@ -138,6 +144,8 @@ def drive_params(arg, path, extra, yaw_off, near):
         'entry_back': float(arg['entry_back']),
         'arrow_fix': arg['arrows'].lower() == 'fix',
         'center': arg['center'].lower() == 'true',
+        'lead_min': ArrowEye(DEFAULTS['camera_file'], DEFAULTS['confirm_tol']).far,
+        'brain': arg['brain'].lower() == 'true',  # 모델이 줄 고르기 (lot_brain)
         'slot': arg['slot'],  # 줄 이름 (N) 은 ROS 파라미터 YAML 에서 bool
         'perp_search': extra.get('search') == 'perp',
         'laser_yaw_offset_deg': yaw_off,

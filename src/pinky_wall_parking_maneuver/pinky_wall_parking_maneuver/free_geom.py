@@ -28,9 +28,10 @@ def unit(yaw):
     return np.array([math.cos(yaw), math.sin(yaw)])
 
 
-def clear(pts, p, u, op):
+def clear(pts, p, u, op, end=None):
     """Return how far (m) the body can go straight from p (2,) along unit u before a
-    lidar point (pts Nx2, odom) comes within the margin, inf if none is in the way.
+    lidar point (pts Nx2, odom) comes within the margin, inf if none is in the way;
+    end = the body edge along u from p (default the front, op.body_x[1]).
     """
     if pts is None or not len(pts):
         return math.inf
@@ -39,7 +40,8 @@ def clear(pts, p, u, op):
     ahead = along[(along > 0.0) & (np.abs(side) <= op.body_w + op.margin)]
     if not len(ahead):
         return math.inf
-    return max(0.0, float(ahead.min()) - op.body_x[1] - op.margin)
+    end = op.body_x[1] if end is None else end
+    return max(0.0, float(ahead.min()) - end - op.margin)
 
 
 def arrow_hit(tail, head):

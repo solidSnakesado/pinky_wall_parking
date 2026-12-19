@@ -71,6 +71,7 @@ OWN = [
     ('entry_back', '0.0'),  # 출발을 입구 화살표 꼬리 뒤로 (m, 화살표 보고 주행 = 0.4)
     ('arrows', 'false'),  # true = 바닥 화살표 보기 (기록), fix = 입구에서 자세도 고침
     ('center', 'false'),  # true = 입구 차로 가운데를 달리며 라이다로 줄 고르기 (rows)
+    ('brain', 'false'),  # true = center 의 줄 고르기를 학습 모델 (look_pick_node) 이 함
     ('seed', ''),
     ('jitter_xy', '0.0'),
     ('jitter_deg', '0.0'),

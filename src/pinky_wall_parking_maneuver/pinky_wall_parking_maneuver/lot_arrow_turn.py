@@ -13,7 +13,8 @@ U 턴·출구 화살표를 보고 지도 자세를 고친 뒤 남은 길을 다�
          따라가기가 흔들림). 둘째·출구는 그 구간이면 기록만 (arrow_fix arrow=None).
       3. uturn_0: 차로 가운데 주행 (ENTER) 중 확정 = 고치고 남은 차로를 고친 자세 기준의 차로 끝 (첫 U 턴에
          전진으로 올라탈 수 있는 마지막 자리, lot_center.last_join) 까지 다시 냄. 줄 끝 (after_row) 에서 아직
-         못 고쳤으면 곧게 그 마지막 자리까지 탐색 속도로 가며 봄 (turn_approach).
+         못 고쳤으면 곧게 그 마지막 자리까지 탐색 속도로 가며 봄 (turn_approach). 모델 후진 (lot_brain) 중이면
+         후진 길은 그대로 두고 자세만 고침: 후진이 끝나면 brain_resume 이 고친 자세로 차로 끝까지 냄.
       4. uturn_1: 기둥 쪽 세로로 내려가는 마지막 U 턴 구간의 곧은 부분 (12-15 계산 y 0.72~0.62) 에서 보임.
          확정 = 고치고 지금 자리에서 그 화살표 선에 다시 올라타는 길을 냄 (세로 y 0.76~0.56 어디서든 됨, 계산).
          출구 차로 가운데 주행 (TO_EXIT, lot_lower) 이면 그 길 + 출구 머리까지, 판단 시작 자세도 새로.
@@ -150,7 +151,7 @@ class LotArrowTurn:
     def replan_after(self, name, odom):
         """Plan the rest of the way again from the pose fixed on arrow name."""
         if name == 'uturn_0':
-            if self.lane is not None:  # 차로 가운데: 남은 차로를 고친 끝까지
+            if self.lane is not None and not self.backing:  # 차로 가운데: 남은 차로
                 end = self.last_join(self.to_map(odom)[:2], self.yaw)
                 self.refollow(end and forward(odom, self.to_odom(end), self.slow()))
             return None
