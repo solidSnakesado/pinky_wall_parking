@@ -2,6 +2,7 @@
 
 역할: - 장면: 쪽마다 줄 없음·평행·직각이 모두 나오고 (외우기 방지), 평행 줄은 차로 선·연석 선, 직각 줄은 나눔
         선을 가진다. 찬 칸마다 물체가 그 칸 안에 놓인다. 고정 배치 (presets) 는 줄 모양 그대로.
+        row.to_end 차로는 줄마다 차로 끝 너머까지 이어진다 (12-21 아래 차로: 줄을 다 찾으면 바로 차로 끝).
       - 그림: 카메라 시야는 가까울수록 좁다 (실물 카메라: 0.36 m 앞 옆 반폭 약 0.18). 칸 경계에 걸친 선도
         사라지지 않는다. 차로 가운데에서 옆 0.185 의 차로 선은 출발 자리에서 이미 보이고 (0.36 m 보다 먼 앞),
         멀리서 본 칸은 다가가면 더 가까이서 본 값으로 바뀐다. 물체 뒤 바닥의 선은 "본 선 칸" 에 안 든다.
@@ -30,13 +31,22 @@ def test_every_side_draws_no_row_parallel_and_perpendicular_rows():
     assert kinds[1] == kinds[-1] == {None, 'par', 'perp'}
 
 
+def test_some_lanes_have_rows_up_to_the_lane_end():
+    te, near = CFG['row']['to_end'], []
+    for lane in lanes(400, seed=3):
+        rows = [r for r in lane.rows.values() if r]
+        near.append(bool(rows) and all(r.x1 >= lane.length for r in rows))  # 끝 넘음
+    assert np.mean(near) > te['p'] * 0.8  # 그 차로는 모두 끝까지 (줄 없는 차로는 빠짐)
+
+
 def test_row_lines_and_objects_follow_the_row():
     for lane in lanes(100):
         boxes = [o['box'] for o in lane.scene.objects if 'extra' not in o]
         assert len(boxes) == sum(len(r.taken) for r in lane.rows.values() if r)
         for r in filter(None, lane.rows.values()):
             along = [ln for ln in r.lines if ln[0][1] == ln[1][1]]  # 차로와 나란한 선
-            assert len(r.lines) - len(along) == r.n + 1  # 나눔 선
+            ends = {round(r.slot_x(k) + d, 6) for k in range(r.n) for d in (0, r.pitch)}
+            assert len(r.lines) - len(along) == len(ends)  # 나눔 선 (기둥 틈 양쪽 둘)
             assert len(along) == 2 if r.kind == 'par' else len(along) <= 2
             assert all(abs(ln[0][1]) >= r.ent - 1e-9 for ln in r.lines)
         for x0, x1, y0, y1 in boxes:  # 물체는 어느 줄의 찬 칸 안

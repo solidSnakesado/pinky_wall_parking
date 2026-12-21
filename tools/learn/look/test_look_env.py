@@ -4,7 +4,7 @@
       - 다가가기: 빈 칸이 있는 줄이면 그 쪽의 빈 칸에만 주차 (붙은 자리보다 lead 넘게 앞에서 시작하는 첫 칸),
         줄이 없는 쪽은 헛걸음, 다 찬 줄은 줄 끝까지 간 뒤 그 자리에서 다음 판단 (본 다른 쪽 줄로 바로)
       - 차로 끝: 잡을 수 있던 빈 칸이 없으면 성공, 있었으면 실패. 출발 자리에서는 더 못 물러남
-      - 정답 판단 (oracle): 줄의 선을 보기 전에는 그쪽으로 안 움직이고, 처음 보는 차로들에서 모두 성공
+      - 정답 판단 (oracle): 줄을 보기 전에는 (선 또는 라이다 빈 칸) 그쪽으로 안 움직이고, 처음 보는 차로들에서 모두 성공
       - 정해진 순서 (Fixed): 본 것과 상관없이 왼쪽부터 -> 줄이 없는 쪽으로도 가서 헛걸음이 생기고 정답 판단보다
         오래 걸림 (비교 기준)
 실행: cd ~/pinky_wall_parking && python3 -m pytest -q tools/learn/look/test_look_env.py
@@ -14,10 +14,11 @@
 import numpy as np  # 평균
 from look_env import FORWARD, LEFT, REVERSE, RIGHT, LookEnv  # 시험 대상
 from look_oracle import Fixed, oracle, run  # 정답 판단, 비교 기준
-from look_rows import known  # 그림에 있는 빈 칸
+from look_rows import known, row_seen  # 그림에 있는 빈 칸, 본 줄
 from look_scene import load_cfg  # 설정
 
 CFG = load_cfg()
+CFG['lane']['turn']['p'] = 0.0  # 차로 위 출발만 (옆에서 돌아 들어옴 = test_look_turn)
 CFG['approach']['miss_p'] = 0.0  # 결과를 정해 두고 봄
 PAR = ['par', 0.62, 0.24, 3, 0.185, 0.13]
 ENV = LookEnv(
@@ -53,7 +54,7 @@ def test_an_approach_parks_in_the_first_free_slot_far_enough_ahead():
     *_, done, _, info = ENV.step(RIGHT)
     assert done and info['ok'] and info['result'] == 'PARKED'
     assert (info['side'], info['slot']) == (-1, 1)
-    assert row.slot_x(1) >= ENV.far + ENV.lane.lead
+    assert row.slot_x(1) >= ENV.far + ENV.lead
 
 
 def test_an_approach_to_a_side_without_a_row_is_wasted():
@@ -62,8 +63,7 @@ def test_an_approach_to_a_side_without_a_row_is_wasted():
     assert not done and info == {'found': False}
     assert (ENV.wasted, ENV.tried[1]) == (1, 1) and ENV.x > 0.0
     assert ENV.blind == 1  # 선을 못 본 쪽으로 다가감
-    cost = CFG['reward']['time_per_s'] * CFG['lane']['length'][1] / CFG['drive']['v']
-    assert r == cost < 0.0  # 감점 = 가장 긴 차로를 달리는 시간만큼
+    assert r == CFG['reward']['fail'] < 0.0  # 감점 = 실패 (12-20: 도박이 손해가 되게)
 
 
 def test_a_full_row_is_driven_to_its_end_then_the_lane_goes_on():
@@ -78,9 +78,8 @@ def test_a_full_row_is_driven_to_its_end_then_the_lane_goes_on():
 
 def test_after_a_full_row_the_next_choice_is_made_at_its_end_toward_the_other_row():
     env = LookEnv(CFG)  # 12-18 사용자: 차로로 강제로 안 돌아옴, 본 다른 쪽 줄로
-    env.reset(seed=0, options={'preset': 'v28_upper'})
-    env.lane.rows[1].taken = tuple(range(7))  # 왼쪽 (N 꼴) 다 참, 오른쪽 평행 C 만 빔
-    env.lane.rows[-1].taken = (0, 1)
+    free = {1: (), -1: (2,)}  # 왼쪽 (N 꼴) 다 참, 오른쪽 평행 C 만 빔 (물체도 그대로)
+    env.reset(seed=0, options={'preset': 'v28_upper', 'free': free})
     env.step(LEFT)
     left = env.lane.rows[1]
     assert env.y == left.ent - CFG['approach']['offset'] and env.x == left.x1
@@ -116,13 +115,14 @@ def test_the_robot_cannot_back_behind_its_start():
 
 def test_a_reverse_backs_up_once_to_catch_the_passed_free_slot_it_saw():
     row = lane([1, 2])  # 첫 칸만 빔
-    reach = ENV.far + CFG['approach']['lead'][1]
+    reach = ENV.far + ENV.lead
     while ENV.x < row.slot_x(0) - reach + 0.15:  # 그 칸을 지나쳐 못 잡는 자리까지
         ENV.step(FORWARD)
     assert known(ENV, -1) == [0] and oracle(ENV) == REVERSE
     was = ENV.x
     ENV.step(REVERSE)
-    assert np.isclose(ENV.x, row.slot_x(0) - reach) and ENV.backs == 1
+    step = CFG['drive']['step']  # 한 판단 걸음 안쪽 (look_rows.back_spot)
+    assert np.isclose(ENV.x, row.slot_x(0) - reach - step) and ENV.backs == 1
     assert np.isclose(ENV.obs()['vec'][5], was - ENV.x)  # 한 번에 물러난 거리
     *_, done, _, info = ENV.step(RIGHT)
     assert done and info['result'] == 'PARKED' and info['slot'] == 0
@@ -137,7 +137,7 @@ def test_the_oracle_moves_to_a_side_only_after_its_lines_were_seen():
             a = oracle(env)
             if a in (LEFT, RIGHT):
                 side = 1 if a == LEFT else -1
-                assert env.mos.seen_cells(side) >= CFG['oracle']['seen_cells']
+                assert row_seen(env, side)  # 선 (카메라) 또는 빈 칸 (라이다) 을 봄
             _, _, done, _, info = env.step(a)
         assert info['ok'] and info['blind'] == 0, (seed, info)
 

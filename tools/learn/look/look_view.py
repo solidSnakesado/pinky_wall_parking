@@ -7,7 +7,7 @@
       - 먼 곳 = 픽셀 한 줄이 덮는 앞뒤 거리 (camera row_depth) 만큼 번짐. 칸마다 가장 가까이서 본 거리의
         단계 (blur_at) 그림을 씀 = 다가가면 선명해짐
       - 라이다 그림 = 광선을 쏘아 실제로 찍히는 점 (look_lidar: 보이는 면만, 벽·기둥·뒤쪽 줄 포함)
-      모델이 보는 창 = 로봇 뒤 back ~ 앞 ahead, 차로 기준 좌우 side: [바닥 밝기, 본 칸, 라이다 물체] 3 장.
+      모델이 보는 창 = 로봇 뒤 back ~ 앞 ahead, 차로 기준 좌우 side: [바닥 밝기, 본 칸, 라이다 (물체 점·빛 지나감)] 3 장.
       지나온 바닥이 창에 남아 있으므로 "아까 저쪽에서 선을 봤다" 가 그림으로 기억된다.
 좌표: 차로 좌표 (look_scene). 그림 행 = y (아래 행이 오른쪽), 열 = x (오른쪽 열이 앞).
 실행: 라이브러리 (look_env.py, test_look_scene.py)
@@ -75,6 +75,7 @@ class Mosaic(Hits):
             (self.ny, self.nx), bool
         )  # 바닥이 직접 보인 칸 (물체 아님)
         self.lidar = np.zeros((self.ny, self.nx), np.uint8)
+        self.scans = []  # 라이다를 쏜 자리 (look_rows.lidar_free: 칸이 거리 안인지)
         self.masks = {  # 줄마다 그 줄 선의 칸 (정답 판단: 보인 줄인지)
             s: self.cover(r.lines, g['fine']) >= g['line_cover']
             for s, r in lane.rows.items()
@@ -116,27 +117,30 @@ class Mosaic(Hits):
             img.astype(np.float32), (self.nx, self.ny), interpolation=cv2.INTER_AREA
         )
 
-    def cells(self, x, y):
-        """Return (row, column) indices of the view cells from the robot at (x, y),
-        with their view distance and blur level, inside the picture.
+    def cells(self, x, y, a=0.0):
+        """Return (row, column) indices of the view cells from the robot at (x, y)
+        heading a (rad from the lane direction), with their view distance and blur
+        level, inside the picture.
         """
-        j = np.floor((x + self.v.dx - self.x0) / self.c).astype(int)
-        i = np.floor((y + self.v.dy + self.v.g['side']) / self.c).astype(int)
+        ca, sa, v = np.cos(a), np.sin(a), self.v
+        j = np.floor((x + v.dx * ca - v.dy * sa - self.x0) / self.c).astype(int)
+        i = np.floor((y + v.dx * sa + v.dy * ca + v.g['side']) / self.c).astype(int)
         ok = (j >= 0) & (j < self.nx) & (i >= 0) & (i < self.ny)
         return i[ok], j[ok], self.v.dx[ok], self.v.level[ok]
 
-    def look(self, x, y):
-        """Reveal the floor cells the camera sees from (x, y) heading along the lane:
-        a cell is redrawn only when seen from nearer than before.
+    def look(self, x, y, a=0.0):
+        """Reveal the floor cells the camera sees from (x, y) heading a (0 = along the
+        lane; turning in, 12-19): a cell is redrawn only when seen from nearer.
         """
-        i, j, dist, level = self.cells(x, y)
+        i, j, dist, level = self.cells(x, y, a)
         near = dist < self.best[i, j]
         i, j, dist, level = i[near], j[near], dist[near], level[near]
         if not len(i):
             return
-        sc, cam = self.lane.scene, self.v.cam.pos
+        sc, (cx, cy, cz) = self.lane.scene, self.v.cam.pos
         fx, fy = self.X[i, j], self.Y[i, j]
-        idx, hx, hy = see_object(sc, (x + cam[0], y + cam[1], cam[2]), fx, fy)
+        eye = (x + cx * np.cos(a) - cy * np.sin(a), y + cx * np.sin(a) + cy * np.cos(a))
+        idx, hx, hy = see_object(sc, (*eye, cz), fx, fy)
         val = np.choose(level, [lv[i, j] for lv in self.levels])
         val = np.where(idx >= 0, object_gray(sc, idx, hx, hy), val)
         val = val + self.rng.normal(0.0, self.noise, len(val))
@@ -145,8 +149,12 @@ class Mosaic(Hits):
 
     def scan(self, x, y):
         """Mark what the lidar sees from (x, y) heading along the lane."""
-        pts = cast(self.lane.scene.objects, x, y, self.oc)
-        self.hit(pts, (x, y, 0.0))
+        self.scan_points(cast(self.lane.scene.objects, x, y, self.oc), (x, y, 0.0))
+
+    def scan_points(self, pts, pose):
+        """Mark lidar points (robot frame) seen from pose (look_sim_data: recorded)."""
+        self.hit(pts, pose)
+        self.scans.append(tuple(pose[:2]))
 
     def seen_cells(self, side):
         """Return how many line cells of the row on side the camera saw directly."""

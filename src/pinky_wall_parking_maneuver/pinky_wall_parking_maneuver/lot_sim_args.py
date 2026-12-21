@@ -136,6 +136,7 @@ def perp_case(lot, arg, jit):
 
 def drive_params(arg, path, extra, yaw_off, near):
     """Return the lot_drive node parameters (all but rows) from the launch args."""
+    eye = ArrowEye(DEFAULTS['camera_file'], DEFAULTS['confirm_tol'])  # 시뮬 카메라
     return {
         'use_sim_time': True,
         'map_file': path,
@@ -144,8 +145,9 @@ def drive_params(arg, path, extra, yaw_off, near):
         'entry_back': float(arg['entry_back']),
         'arrow_fix': arg['arrows'].lower() == 'fix',
         'center': arg['center'].lower() == 'true',
-        'lead_min': ArrowEye(DEFAULTS['camera_file'], DEFAULTS['confirm_tol']).far,
+        'lead_min': eye.far,
         'brain': arg['brain'].lower() == 'true',  # 모델이 줄 고르기 (lot_brain)
+        'lead_near': eye.lp.near,
         'slot': arg['slot'],  # 줄 이름 (N) 은 ROS 파라미터 YAML 에서 bool
         'perp_search': extra.get('search') == 'perp',
         'laser_yaw_offset_deg': yaw_off,

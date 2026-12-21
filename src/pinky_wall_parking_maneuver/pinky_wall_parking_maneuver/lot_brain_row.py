@@ -19,6 +19,7 @@
 import numpy as np  # 자리
 
 # --- 이 패키지 ---------------------------------------------------------------------
+from pinky_wall_parking_maneuver.lot_brain_turn import LotBrainTurn  # U 턴에서 묻기
 from pinky_wall_parking_maneuver.lot_look import slot_boxes  # 칸 이름
 from pinky_wall_parking_maneuver.lot_route import at_speed, forward  # 전진 길
 
@@ -26,7 +27,7 @@ FRESH = 1.0  # 이보다 오래된 선택은 버림 (s, 지금 자리의 판단�
 WAIT = 3 * FRESH  # 줄 끝에서 모델 답을 기다리는 한도 (s, 넘으면 규칙대로)
 
 
-class LotBrainRow:
+class LotBrainRow(LotBrainTurn):
     """Ask the model again at the end of a model-picked row (mixin of LotBrain)."""
 
     brain_ctx = None  # 모델이 고른 줄로 떠난 차로 (줄 끝에서 돌아옴)
@@ -50,7 +51,7 @@ class LotBrainRow:
             (n, s)
             for n in self.lane
             for s, _ in slot_boxes(self.lot, n, self.yaw)
-            if self.reach(n, s, odom) is None
+            if self.join_reach(n, s, odom) is None
         }
         pose = self.to_map(odom)
         self.go(
@@ -70,18 +71,24 @@ class LotBrainRow:
         if p is None:
             if self.t - self.brain_wait <= WAIT:
                 return True
-            self.brain_wait, self.lane = None, None
+            self.brain_wait = None
             self.record('brain_timeout', wait=WAIT)
+            if self.uturn_q is not None:  # U 턴 자리: 가운데 선으로 (lot_brain_turn)
+                return self.uturn_on('no answer')
+            self.lane = None
             self.after_row('model did not answer at the row end', odom)
             return True
         self.brain_wait = None
         looks = {n: self.eye(n, self.yaw) for n in self.lane}
-        if p['a'] != 0:
-            ended, done = self.brain_act(odom, looks, p)
+        if p['a'] != 0 and not (p['a'] == 3 and self.uturn_q is not None):
+            ended, done = self.brain_act(odom, looks, p, waiting=True)
             if done:
+                self.uturn_q = self.uturn_q if p['a'] >= 4 else None  # 보기 = 또 물음
                 return ended
         else:
-            self.brain_note(p, 'on')
+            self.brain_note(p, 'on' if p['a'] == 0 else 'cannot')
+        if self.uturn_q is not None:
+            return self.uturn_on('forward' if p['a'] == 0 else 'cannot')
         cp = at_speed(self.cp, self.cruise)
         gears = forward(odom, self.to_odom(self.lane_way), cp)
         if not gears:  # 차로 끝까지 갈 길 없음: 규칙대로

@@ -124,6 +124,8 @@ class LotDrive(
             return None
         if self.blocked:  # 앞 물체: 멈춰 기다림
             return 0.0, 0.0
+        if (spin := self.spin_cmd(odom)) is not None:  # 모델 보기: 제자리 돌기
+            return spin
         keep = self.state == 'PERP_SEARCH' and self.keep and self.joined(odom)
         v, w = (self.keep_step(odom) or (0.0, 0.0)) if keep else self.follow.step(odom)
         v, w = self.slow_cmd(odom, v, w)  # 화살표 한 바퀴: 화살표 보는 중 느리게

@@ -10,6 +10,9 @@
 # 실행: RTF=1 RESUME=1 OUT=runs/center_rand bash tools/sim/run_cases.sh lot_center_rand
 #       자료: look_sim_data.py runs/center_rand/*_bag --cases tools/sim/cases/lot_center_rand.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lot_center_rec.sh"   # COMMON, free, 녹화 토픽, BRAIN
+# 끝 = 주행 스스로의 끝 (주차·출구·실패). slot:= 은 평가 정답이 아니라서 다른 칸에 주차하면 EVAL DONE 이 안 나와
+# 시간 한도까지 서 있었음 (12-20 center_rand_model2 6 회)
+END_PAT="lot drive (PARKED|EXITED|FAIL)"
 CASES=(
   "r00       slot:=P4 park_type:=front entry_gear:=1  parked:=$(free 6 12 13)"  # P4_M3_M4
   "r01       slot:=N4 park_type:=front entry_gear:=1  parked:=$(free 20)"  # N4

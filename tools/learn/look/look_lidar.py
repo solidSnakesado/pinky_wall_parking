@@ -4,14 +4,19 @@
       줄까지 보이는 면의 점). 그래서 학습 그림도 스캔과 같은 방법으로 만든다.
       - cast: 로봇 자리에서 광선을 고르게 쏘아 가장 먼저 닿는 물체 면의 점 (네모 상자 / 둥근 물체, 가려진 것은
         안 찍힘, 거리 밖은 없음)
-      - Hits.hit: 점의 칸 + 차로 반대쪽으로 face 두께를 라이다 그림에 넣음. 학습 (look_view.Mosaic) 과 녹화
-        (look_floor.Floor) 가 같은 함수를 쓴다 = 두 그림의 꼴이 같음
+      - Hits.hit: 점의 칸 + 차로 반대쪽으로 face 두께를 라이다 그림에 넣음 (HIT). 학습 (look_view.Mosaic) 과
+        녹화 (look_floor.Floor) 가 같은 함수를 쓴다 = 두 그림의 꼴이 같음
+      - 빛이 지나간 빈 곳 (SWEPT, 12-20 r07): 로봇 -> 점 선분의 칸 (맞은 칸 앞까지, 주행 ray_seen.RaySeen 과
+        같은 꼴). 전에는 물체 점만 그려 "비어 있음" 과 "못 봄" 이 그림에서 같았음 -> 정답 (look_rows.known) 이
+        카메라 선만으로 본 칸을 정해, 규칙이 라이다로 아는 U 턴 P1 을 모름 = 직진으로 가르침
 좌표: 차로 좌표 (look_scene). 점은 로봇 기준 (앞 +x, 왼쪽 +y).
 실행: 라이브러리 (look_view.py, look_floor.py)
 """
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import numpy as np  # 배열
+
+HIT, SWEPT = 255, 96  # 라이다 그림 값: 물체 점, 빛이 지나간 빈 곳 (0 = 못 봄)
 
 
 def cast(objects, x, y, oc):
@@ -52,12 +57,21 @@ class Hits:
 
     def hit(self, pts, pose):
         """Mark lidar points (N, 2, robot frame) within the lidar range, each with the
-        face thickness away from the lane centre.
+        face thickness away from the lane centre (HIT), and the cells their rays passed
+        on the way (SWEPT, up to the cell before the point; a HIT stays).
         """
         x, y, a = pose
-        pts = pts[np.hypot(pts[:, 0], pts[:, 1]) <= self.oc['lidar_range']]
+        r = np.hypot(pts[:, 0], pts[:, 1])
+        pts, r = pts[r <= self.oc['lidar_range']], r[r <= self.oc['lidar_range']]
         lx = x + pts[:, 0] * np.cos(a) - pts[:, 1] * np.sin(a)
         ly = y + pts[:, 0] * np.sin(a) + pts[:, 1] * np.cos(a)
+        k = np.arange(0.0, self.oc['lidar_range'], self.c)  # 빛 위 거리
+        keep = k[None, :] < r[:, None] - self.c  # 맞은 칸 앞까지
+        f = k[None, :] / np.maximum(r[:, None], self.c)
+        i, j, ok = self.index(
+            (x + (lx - x)[:, None] * f)[keep], (y + (ly - y)[:, None] * f)[keep]
+        )
+        self.lidar[i[ok], j[ok]] = np.maximum(self.lidar[i[ok], j[ok]], SWEPT)
         for d in np.arange(0.0, self.oc['face'], self.c):
             i, j, ok = self.index(lx, ly + np.sign(ly) * d)
-            self.lidar[i[ok], j[ok]] = 255
+            self.lidar[i[ok], j[ok]] = HIT

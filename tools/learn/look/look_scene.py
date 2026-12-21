@@ -23,7 +23,8 @@ SLOT = os.path.join(HERE, '../slot')  # 칸 인식 학습 도구 (합성 장면,
 sys.path[:0] = [HERE, SLOT] + [
     os.path.join(REPO, 'src/pinky_wall_parking_' + p) for p in ('maneuver', 'vision')
 ]  # 빌드 없이 패키지
-from look_around import around, objects  # noqa: E402  세워진 것
+from look_around import around, gapped, objects  # noqa: E402  세워진 것, 기둥 틈
+from look_map import map_rows  # noqa: E402  지도 줄
 from synth_scene import Scene, uni  # noqa: E402  바닥 장면
 
 SIDES = (1, -1)  # 왼쪽, 오른쪽
@@ -51,16 +52,20 @@ class Row:
     depth: float  # 입구 -> 칸 뒤
     taken: tuple = ()  # 찬 칸 번호
     lines: list = field(default_factory=list)  # 이 줄의 바닥 선
+    starts: tuple = ()  # 칸마다 시작 (지도 줄: 기둥 틈, look_map), 비면 x0 + k pitch
 
     @property
     def x1(self):
-        return self.x0 + self.n * self.pitch
+        return self.slot_x(self.n)
 
     def free(self):
         return [k for k in range(self.n) if k not in self.taken]
 
     def slot_x(self, k):
-        return self.x0 + k * self.pitch
+        """Return the start x of slot k (k = n: the end of the last slot)."""
+        if not self.starts:
+            return self.x0 + k * self.pitch
+        return self.starts[k] if k < self.n else self.starts[-1] + self.pitch
 
 
 @dataclass
@@ -69,7 +74,6 @@ class Lane:
     rows: dict  # side -> Row 또는 None
     scene: Scene  # 바닥 장면 (선, 밝기, 물체)
     lateral: float  # 로봇이 차로 가운데에서 벗어난 옆 거리
-    lead: float  # 붙은 자리에서 칸 시작까지 이만큼 앞이어야 잡음
     start: float = 0.0  # 출발 자리 (차로 시작 0 보다 뒤 = 음수: 입구 밖에서 들어옴)
 
 
@@ -78,7 +82,9 @@ def row_lines(row, back=True, front=False):
     perpendicular = dividers (+ back line, + entrance line).
     """
     s, a, b = row.side, row.ent, row.ent + row.depth
-    xs = [row.slot_x(k) for k in range(row.n + 1)]
+    xs = sorted(
+        {round(row.slot_x(k) + d, 6) for k in range(row.n) for d in (0, row.pitch)}
+    )
     lines = [((x, s * a), (x, s * b)) for x in xs]
     if row.kind == 'par' or front:
         lines.append(((row.x0, s * a), (row.x1, s * a)))
@@ -98,9 +104,10 @@ def taken_slots(rng, n, c):
     return tuple(k for k in range(n) if rng.random() < p)
 
 
-def make_row(rng, side, c, spec=None):
+def make_row(rng, side, c, spec=None, reach=None):
     """Return a random Row on side (None = no row), or the row of a preset spec
-    [kind, start, pitch, slots, entrance, depth] with random taken slots.
+    [kind, start (or the start of each slot), pitch, slots, entrance, depth] with
+    random taken slots; reach = the row fills the lane up to there (row.to_end).
     """
     if spec is None:
         if rng.random() < c['none_p']:
@@ -108,10 +115,17 @@ def make_row(rng, side, c, spec=None):
         kind = 'par' if rng.random() < c['par_p'] else 'perp'
         k = c[kind]
         n = int(rng.integers(k['slots'][0], k['slots'][1] + 1))
-        spec = [kind, uni(rng, c['start']), uni(rng, k['pitch']), n]
+        pitch, x0 = uni(rng, k['pitch']), uni(rng, c['start'])
+        if reach is not None:  # 줄이 차로 끝까지 (틈 한 개 몫을 남김)
+            x0 = uni(rng, c['to_end']['start'])
+            n = max(k['slots'][0], int((reach - x0 - c['gap']['width']) // pitch))
+        spec = [kind, gapped(rng, x0, pitch, n, c['gap']), pitch, n]
         spec += [uni(rng, c['entrance']), uni(rng, k['depth'])]
     kind, x0, pitch, n, ent, depth = spec
+    starts = tuple(x0) if isinstance(x0, (list, tuple)) else ()
+    x0 = starts[0] if starts else x0
     row = Row(side, kind, x0, pitch, int(n), ent, depth, taken_slots(rng, int(n), c))
+    row.starts = starts
     k = c['perp']
     back, front = rng.random() < k['back_p'], rng.random() < k['front_p']
     row.lines = row_lines(row, back, front)
@@ -126,20 +140,28 @@ def arrow(x, c):
     return [((x, 0.0), (tip, 0.0))] + head
 
 
-def sample_lane(rng, cfg, preset=None):
+def sample_lane(rng, cfg, preset=None, free=None):
     """Return a random Lane (or the lane of cfg presets[preset] with random taken
-    slots, floor and objects).
+    slots, floor and objects); free = {side: free slot numbers} fixes the taken
+    slots of those rows before the objects are put in.
     """
     lc, rc, fl = cfg['lane'], cfg['row'], cfg['synth']['floor']
     pre = cfg['presets'][preset] if preset else {}
+    if 'map' in pre:  # 지도의 그 차로 양쪽 줄 (look_map)
+        specs = map_rows(os.path.join(REPO, cfg['lot_map']), pre['map'])
+    else:
+        specs = {s: pre.get(n) for s, n in ((1, 'left'), (-1, 'right')) if n in pre}
     length = pre.get('length') or uni(rng, lc['length'])
-    names = {1: 'left', -1: 'right'}
+    reach = length if not pre and rng.random() < rc['to_end']['p'] else None
     rows = {
-        s: make_row(rng, s, rc, pre.get(names[s]))
-        if not pre or names[s] in pre
-        else None
+        s: make_row(rng, s, rc, specs.get(s), reach) if not pre or s in specs else None
         for s in SIDES
     }
+    ends = [r.x1 for r in rows.values() if r]
+    if reach is not None and ends:  # 줄마다 끝이 차로 끝을 넘음 (look.yaml)
+        length = min(ends) - uni(rng, rc['to_end']['over'])
+    for s, keep in (free or {}).items():
+        rows[s].taken = tuple(k for k in range(rows[s].n) if k not in keep)
     lines = [ln for r in rows.values() if r for ln in r.lines]
     n = int(rng.integers(lc['arrows'][0], lc['arrows'][1] + 1))
     for _ in range(n):
@@ -170,5 +192,4 @@ def sample_lane(rng, cfg, preset=None):
     start = -(pre['back'] if 'back' in pre else uni(rng, lc['back']))
     far = cfg['object']['lidar_range']  # 라이다에 보이는 데까지 둘레를 채움
     sc.objects += around(rng, rows, (start - far, length + far), length, cfg)
-    lead = uni(rng, cfg['approach']['lead'])
-    return Lane(length, rows, sc, uni(rng, lc['lateral']), lead, start)
+    return Lane(length, rows, sc, uni(rng, lc['lateral']), start)

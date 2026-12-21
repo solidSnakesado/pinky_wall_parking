@@ -1,4 +1,4 @@
-# scene_lot_v28.yaml - 주차장 v28 (판 5 장 1800 x 1500, 칸 24, 기둥 6, 화살표 4: 입구·U 턴 꺾음 둘·출구). 좌표 = 판 왼쪽 아래 원점 (m).
+# scene_lot_v28.yaml - 주차장 v28 (판 5 장 1800 x 1500, 칸 24, 기둥 4, 화살표 4: 입구·U 턴 꺾음 둘·출구). 좌표 = 판 왼쪽 아래 원점 (m).
 # parked 순서: 0~2 = 칸 A·B·C, 3~9 = P1~P7, 10~16 = M1~M7, 17~23 = N1~N7 (launch parked:=none / 0,5,12 ...)
 # 출발 = 입구 추월·주행 차로 (1.75, 1.029), -x. 만든 스크립트: lot_scene.py (선·기둥·화살표 값은 v28 도면과 같음)
 name: lot_v28
@@ -11,12 +11,10 @@ boxes:
 - {name: wall_left, center: [-0.02, 0.75, 0.075], size: [0.04, 1.5, 0.15], color: gray}
 - {name: wall_right_low, center: [1.82, 0.12, 0.075], size: [0.04, 0.24, 0.15], color: gray}
 - {name: divider, center: [1.8, 0.79, 0.075], size: [0.08, 0.34, 0.15], color: gray}
-- {name: pillar_0, center: [0.57, 0.2, 0.075], size: [0.04, 0.04, 0.15], color: gray}
+- {name: pillar_0, center: [0.57, 0.06, 0.075], size: [0.04, 0.04, 0.15], color: gray}
 - {name: pillar_1, center: [0.57, 0.78, 0.075], size: [0.04, 0.04, 0.15], color: gray}
-- {name: pillar_2, center: [1.23, 0.2, 0.075], size: [0.04, 0.04, 0.15], color: gray}
+- {name: pillar_2, center: [1.23, 0.06, 0.075], size: [0.04, 0.04, 0.15], color: gray}
 - {name: pillar_3, center: [1.23, 0.78, 0.075], size: [0.04, 0.04, 0.15], color: gray}
-- {name: pillar_4, center: [1.74, 0.2, 0.075], size: [0.04, 0.04, 0.15], color: gray}
-- {name: pillar_5, center: [1.74, 0.78, 0.075], size: [0.04, 0.04, 0.15], color: gray}
 lines:
 - {name: curb, p0: [0.36, 1.45], p1: [1.08, 1.45], width: 0.01, color: white}
 - {name: lane, p0: [0.36, 1.32], p1: [1.08, 1.32], width: 0.01, color: white}

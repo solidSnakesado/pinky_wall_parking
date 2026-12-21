@@ -27,7 +27,7 @@ import time  # 시간
 # --- 외부 라이브러리 + 이 폴더 ------------------------------------------------------
 import numpy as np  # 배열
 import torch  # 학습
-from look_env import REPO, LookEnv  # 빠른 환경
+from look_env import N_ACT, REPO, LookEnv  # 빠른 환경, 행동 수
 from look_oracle import oracle  # 정답 판단
 from look_scene import load_cfg  # 설정
 from stable_baselines3 import PPO  # 강화학습
@@ -81,8 +81,8 @@ def fit(model, data, epochs, b, seed, tag):
     """
     dev, rng, pol = model.device, np.random.default_rng(seed), model.policy
     acts, rets = np.array(data[2]), np.array(data[3], np.float32)
-    n = np.bincount(acts, minlength=4).astype(float)
-    wt = len(acts) / (4 * np.maximum(n, 1.0))  # 드문 움직임 (다가감·후진) 에 가중
+    n = np.bincount(acts, minlength=N_ACT).astype(float)
+    wt = len(acts) / (N_ACT * np.maximum(n, 1.0))  # 드문 움직임 (다가감·후진) 에 가중
     wt = torch.as_tensor(wt, device=dev).float()
     opt = torch.optim.Adam(pol.parameters(), lr=b['lr'])
     for ep in range(epochs):

@@ -8,16 +8,20 @@ r"""tools/learn/look/look_pick_node.py - 시뮬 가운데 주행의 줄 고르�
       - 차로를 STEP (look.yaml drive.step) 더 갈 때마다, 모델 후진이 끝날 때 (brain_resume) 묻고
         look_pick/action 에 보냄: {'lane', 'x', 'a' (0 직 1 왼 2 오 3 후), 'p' (확률), 't'}
       - 모델이 고른 줄로 간 동안은 안 묻고 그림만 쌓음 (기억), 그 줄 끝 (brain_row_end) 에서 자세를 다시 맞추고
-        바로 물음 (vec 의 쪽별 간 횟수 + 1). 후진 중, 차로를 떠난 뒤 (U 턴 등) 에는 안 물음. 묶음은 회차마다
+        바로 물음 (vec 의 쪽별 간 횟수 + 1). 후진 중, 차로를 떠난 뒤 (U 턴 등) 에는 안 물음. 단 U 턴 마지막 구간
+        (brain_turn, 12-19) = 아래 차로 그림을 그 자리에서 시작하고 바로 한 번 물음. 묶음은 회차마다
         시뮬을 다시 띄움 -> odom 시각이 거꾸로 가면 기록을 비우고 다음 brain_lane 을 기다림
       - 선택에 'seen' = 쪽마다 그림에 든 지도 줄 선 칸 수·밝기 (look_seen, 인식 확인용 기록)
       - vec = [옆, 왼·오 간 횟수 / 3, 간 거리, 가장 멀리 간 자리에서 물러난 거리, 후진 합] (look_env 와 같은 뜻)
-- 구독 : camera/image_raw, scan, odom, lot_drive/debug, tf  - 발행 : look_pick/action (JSON)
-  (시뮬 라이다 장착 방향 보정 없음 = 0 도)
+- 구독 : camera/image_raw (실물 --robot = 핑키 압축 .../compressed), scan, odom,
+  lot_drive/debug, tf  - 발행 : look_pick/action (JSON). 라이다 yaw 보정 = 시뮬 0, 실물 ROBOTS
+- 실물 (12-21): --robot pinky1 = 실제 시계, 압축 영상, 카메라 파일·라이다 보정은 lot_real 과 같은 표
+  (look_ros.robot), lot_real center:=true brain:=true 와 같은 도메인에서 제어 PC 가 띄움
 실행: [WSL PC] 묶음 (cases/lot_center_model.sh) 과 같은 DOMAIN 의 둘째 터미널에서 먼저 띄움:
       source /opt/ros/jazzy/setup.bash && source install/setup.bash && \
       ROS_DOMAIN_ID=77 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST PYTHONNOUSERSITE=1 \
         ~/venv/pinky_learn/bin/python tools/learn/look/look_pick_node.py <모델.zip>
+      [메인 PC 실물] 같은 꼴에 --robot pinky1 (ROS_DOMAIN_ID·망은 lot_real 터미널과 같게)
       --lot 지도 (v28), --camera '' (시뮬), --upper / --lower preset,
       --save 폴더 = 물음마다 <차로>_<시각>.npz. 차로 길이 = preset 과 지도 줄 끝 (row_end) 중
       긴 쪽 (12-18 try3: 아래 P 끝 1.47 > 1.45 -> 줄 끝 영상 버려 답 없음)
@@ -34,7 +38,7 @@ import numpy as np  # 배열
 import rclpy  # ROS 2
 from look_ask import LaneAsk  # 그림 쌓기, 물을 때
 from look_bag import choose, gray, points  # 모델 선택, 영상, 스캔 점
-from look_ros import mount, pixels, stamp  # 메시지 풀기, 라이다 tf
+from look_ros import mount, pixels, robot, stamp  # 메시지 풀기, 라이다 tf, 로봇 값
 from look_scene import load_cfg  # 설정
 from look_seen import seen  # 줄 선 (인식 기록)
 from look_view import View  # 카메라 시야
@@ -43,7 +47,7 @@ from pinky_wall_parking_maneuver.pose_math import compose, pose_at, relative, ya
 from rclpy.node import Node  # 노드
 from rclpy.parameter import Parameter  # 시뮬 시각
 from rclpy.qos import qos_profile_sensor_data  # 센서 QoS
-from sensor_msgs.msg import Image, LaserScan  # 카메라, 라이다
+from sensor_msgs.msg import CompressedImage, Image, LaserScan  # 카메라, 라이다
 from std_msgs.msg import String  # 기록, 선택
 from tf2_ros import Buffer, TransformListener  # 라이다 tf
 
@@ -56,7 +60,9 @@ class LookPick(Node):
     def __init__(self, arg):
         super().__init__(
             'look_pick',
-            parameter_overrides=[Parameter('use_sim_time', Parameter.Type.BOOL, True)],
+            parameter_overrides=[  # 실물 = 실제 시계 (영상·스캔·odom 은 모두 핑키 시각)
+                Parameter('use_sim_time', Parameter.Type.BOOL, not arg.robot)
+            ],
         )
         from stable_baselines3 import PPO  # 무거워 여기서
 
@@ -73,7 +79,11 @@ class LookPick(Node):
         self.create_subscription(String, 'lot_drive/debug', self.on_record, 50)
         self.create_subscription(Odometry, 'odom', self.on_odom, 50)
         sensor = qos_profile_sensor_data
-        self.create_subscription(Image, 'camera/image_raw', self.on_image, sensor)
+        if arg.robot:  # 핑키 = 압축 영상 (lot_real_args.IMAGE_TOPIC)
+            img = (CompressedImage, 'camera/image_raw/compressed')
+        else:
+            img = (Image, 'camera/image_raw')
+        self.create_subscription(*img, self.on_image, sensor)
         self.create_subscription(LaserScan, 'scan', self.on_scan, sensor)
         self.get_logger().info(f'모델 {arg.model} 준비, 주행 기록 brain_lane 기다림')
 
@@ -87,10 +97,14 @@ class LookPick(Node):
 
     def on_record(self, msg):
         r = json.loads(msg.data)
-        if r['event'] in ('brain_lane', 'brain_row_end'):  # 차로 시작 / 줄 끝: 자세 닻
+        if r['event'] in ('brain_lane', 'brain_row_end', 'brain_turn'):  # 자세 닻
             self.anchor = (r['map'], r['odom'])
-        if r['event'] == 'brain_lane':  # 차로 시작: 그림 새로
+        if r['event'] in (
+            'brain_lane',
+            'brain_turn',
+        ):  # 차로 시작 (U 턴 자리): 그림 새로
             self.ask.start(r['state'])
+            self.ask.record(r)  # brain_turn = 이 자리에서 바로 물음
             self.get_logger().info(f'차로 {r["state"]} 시작')
             return
         self.ask.record(r)
@@ -107,7 +121,7 @@ class LookPick(Node):
 
     def on_scan(self, msg):
         pose = self.lane_pose(stamp(msg))
-        self.lidar = self.lidar or mount(self.buf, msg.header.frame_id)
+        self.lidar = self.lidar or mount(self.buf, msg.header.frame_id, self.arg.yaw)
         if pose is None or self.lidar is None:
             return
         r = np.asarray(msg.ranges, float)
@@ -141,11 +155,16 @@ def main():
     ap.add_argument(
         '--lot', default=f'{REPO}/src/pinky_wall_parking_sim/config/lot_v28_map.yaml'
     )
-    ap.add_argument('--camera', default='')
+    ap.add_argument('--camera', default='')  # '' = 시뮬 (--robot = 로봇 카메라)
+    ap.add_argument('--robot', default='')  # 실물 로봇 (ROBOTS 키), '' = 시뮬
     ap.add_argument('--upper', default='v28_upper')
     ap.add_argument('--lower', default='v28_lower')
     ap.add_argument('--save', default='')  # 물을 때마다 그림 저장할 폴더 (없으면 안 함)
     arg = ap.parse_args()
+    arg.yaw = 0.0  # 라이다 yaw 보정 (시뮬 0 도)
+    if arg.robot:  # 실물: 라이다 보정·카메라 파일 = lot_real 과 같은 표
+        arg.yaw, cam = robot(REPO, arg.robot)
+        arg.camera = arg.camera or cam
     if arg.save:  # 없으면 첫 저장에서 노드가 멈춤 (12-19 try8)
         os.makedirs(arg.save, exist_ok=True)
     rclpy.init()

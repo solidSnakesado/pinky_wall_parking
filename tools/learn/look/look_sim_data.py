@@ -11,7 +11,9 @@ r"""tools/learn/look/look_sim_data.py - 시뮬 주행 녹화로 모델 학습 �
       - 정답: 같은 배치 (조건 이름의 parked, cases 파일) 를 합성 환경 (look_env, preset
         v28_upper / v28_lower) 에 복제하고, 녹화 로봇과 같은 자리를 따라가며 보게 한 뒤 정답
         판단 (look_oracle.oracle) 의 움직임 (빈 칸 = 배치의 참값, 본 선 = 복제 환경이 같은
-        자리에서 본 것)
+        자리·방향에서 본 것; 옆을 보고 선 자리 (U 턴 마지막 구간) = 돌아 들어오는 자리, 본 쪽 = 제자리 보기 기록;
+        라이다 = 녹화 스캔 그대로 = 모델 그림과 같음 (12-20 r07: 복제 환경엔 라이다가 없고, 무작위 벽이 카메라를 가림
+        -> 둘레의 무작위 물체는 빼고, 찬 칸 물체는 이 배치로 다시 놓음)
       - 칸 번호 (parked 순서) -> 차로 쪽·순서 = 장면 parked 자리를 차로 좌표로 옮겨 쪽마다 앞뒤
 출력: <out>/<녹화 이름>.npz = map (N, 3, 96, 200) uint8, vec (N, 6), a (N,), pose (N, 3)
 실행: [WSL PC] cd ~/pinky_look_ws && PYTHONNOUSERSITE=1 ~/venv/pinky_learn/bin/python \
@@ -33,10 +35,10 @@ import numpy as np  # 배열
 import yaml  # 장면
 from look_ask import LANES, LaneAsk  # 그림 쌓기, 물을 때
 from look_bag import IMAGE, TF, TRUTH, gray, points  # 녹화 토픽, 영상, 스캔 점
-from look_env import LookEnv  # 복제 환경
+from look_env import ACTS, N_ACT, LookEnv  # 복제 환경, 행동 이름·수
 from look_lane import DEBUG, lane_frame  # 주행 기록, 차로 좌표
 from look_oracle import oracle  # 정답 판단
-from look_scene import REPO, load_cfg  # 설정
+from look_scene import REPO, load_cfg, objects  # 설정, 찬 칸 물체
 from look_view import Mosaic, View  # 바닥 그림, 카메라 시야
 from pinky_wall_parking_maneuver.pose_math import compose, relative  # 자세 셈
 
@@ -85,16 +87,22 @@ def slot_order(lot_file, state, gap):
 
 def replica(cfg, lot_file, state, parked, camera=''):
     """Return the synthetic env of lane state with the case's taken slots, seeing
-    with the recording's camera (view_cameras entry; the standing boxes stay the
-    random ones: the answer uses only the taken slots and the seen lines).
+    with the recording's camera (view_cameras entry). The random standing boxes
+    around the rows (look_around, extra) are not in the recording: dropped; the
+    parked objects are put in the case's taken slots (header).
     """
-    env = LookEnv(cfg)
+    env = LookEnv({**cfg, 'lot_map': lot_file})  # 칸 자리 = 녹화와 같은 지도 (look_map)
     env.reset(seed=0, options={'preset': PRESETS[state]})
     env.view = env.views[cfg['view_cameras'].index(camera)]  # 12-19: 무작위였음
     env.mos = Mosaic(env.view, env.lane, cfg, env.np_random)
     for s, order in slot_order(lot_file, state, cfg['row']['par']['depth'][0]).items():
         row = env.lane.rows[s]
         row.taken = tuple(k for k, i in enumerate(order) if i in parked)
+    oc, look = cfg['synth']['objects'], cfg['object']  # 찬 칸 물체 = 이 배치
+    rows = [r for r in env.lane.rows.values() if r]
+    env.lane.scene.objects = [
+        o for r in rows for o in objects(env.np_random, r, oc, look)
+    ]
     return env
 
 
@@ -102,7 +110,8 @@ def label(env, L, pose):
     """Return the oracle action of the replica env set to the asker's lane state."""
     env.x, env.y = pose[0], pose[1]
     env.lane.start, env.top, env.backed = L['start'], L['top'], L['backed']
-    env.tried = dict(L['tried'])
+    env.tried, env.looked = dict(L['tried']), list(L['looked'])
+    env.turn = 0 if abs(pose[2]) <= np.pi / 4 else -int(np.sign(pose[2]))  # 옆을 봄
     return oracle(env)
 
 
@@ -133,11 +142,12 @@ def drive(bag, cfg, view, parked, arg):
         p = relative(ask.lane['frame'], compose(rec['pose'], moved))
         pose = (p[0], p[1], float(np.arctan2(np.sin(p[2]), np.cos(p[2]))))
         if kind == arg.scan:
-            ask.scan(points(data, mount(tf, data[1])), pose)
+            pts = points(data, mount(tf, data[1]))
+            ask.scan(pts, pose)
+            env.mos.scan_points(pts, pose)  # 복제 환경 라이다 = 녹화 스캔
             continue
         ob = ask.image(view.cam.rectify(gray(data[1], data[2])), pose)
-        if abs(pose[1]) <= ask.edge:  # 복제 환경도 같은 자리에서 봄
-            env.mos.look(pose[0], pose[1])
+        env.mos.look(*pose)  # 복제 환경도 같은 자리·방향에서 봄
         if ob is not None:
             out.append((ob['map'], ob['vec'], label(env, ask.lane, pose), pose))
     return out
@@ -172,7 +182,7 @@ def main():
             os.path.join(arg.out, name + '.npz'), map=m, vec=v, a=a, pose=p
         )
         print(
-            f'{name}: {len(a)} 장, 정답 직/왼/오/후 {np.bincount(a, minlength=4)}',
+            f'{name}: {len(a)} 장, 정답 {ACTS} {np.bincount(a, minlength=N_ACT)}',
             flush=True,
         )
 

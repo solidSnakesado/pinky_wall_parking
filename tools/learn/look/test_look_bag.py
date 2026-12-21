@@ -18,7 +18,9 @@ from types import SimpleNamespace  # 인자 묶음
 # --- 외부 라이브러리 ---------------------------------------------------------------
 import look_bag  # 시험 대상
 import numpy as np  # 배열
+from look_env import N_ACT  # 행동 수
 from look_floor import Floor  # 시험 대상
+from look_lidar import HIT, SWEPT  # 라이다 그림 값
 from look_scene import REPO, load_cfg  # 설정
 from look_view import View, shape  # 시야, 그림 모양
 
@@ -88,11 +90,15 @@ def test_a_line_seen_at_an_angle_lands_on_its_lane_cells():
 def test_lidar_points_in_range_are_drawn_with_the_face_away_from_the_lane():
     floor, far = Floor(VIEW, LENGTH, CFG), CFG['object']['lidar_range'] + 0.1
     floor.hit(np.array([[0.3, 0.203], [0.3, -0.203], [far, 0.0]]), (0.5, 0.0, 0.0))
-    rows, cols = np.nonzero(floor.lidar)
+    rows, cols = np.nonzero(floor.lidar == HIT)
     n = int(round(CFG['object']['face'] / CFG['grid']['cell']))
     assert len(rows) == 2 * n and set(cols) == {int(floor.index(0.8, 0.0)[1])}
     i = [int(floor.index(0.8, y)[0]) for y in (-0.203, 0.203)]
     assert rows.min() == i[0] - (n - 1) and rows.max() == i[1] + (n - 1)
+    swept = floor.lidar == SWEPT  # 로봇 -> 점 사이 (12-20), 거리 밖 점 쪽은 없음
+    for y in (-0.203, 0.203):  # 빛 가운데
+        assert swept[floor.index(0.65, y / 2)[:2]]
+    assert not swept[floor.index(0.5 + far - 0.2, 0.0)[:2]]
 
 
 def test_a_recorded_drive_asks_the_model_at_every_step_along_the_lane(monkeypatch):
@@ -134,7 +140,7 @@ def test_a_recorded_drive_asks_the_model_at_every_step_along_the_lane(monkeypatc
     rows = look_bag.replay('bag', model, VIEW, CFG, arg)
     assert len(rows) == int(round(LENGTH / CFG['drive']['step']))  # 0 ~ 끝 한 걸음 전
     (x, y, _), act, probs, pic = rows[-1]
-    assert x <= LENGTH and abs(y) < 1e-4 and act in range(4)
+    assert x <= LENGTH and abs(y) < 1e-4 and act in range(N_ACT)
     assert abs(rows[0][0][0] - (xs[20] - BACK)) < 1e-4 and abs(rows[0][0][2]) < 1e-4
     assert abs(sum(probs) - 1.0) < 1e-5 and pic.shape == shape(CFG)
     assert pic[0].max() == 255 and pic[2].max() == 255  # 선과 라이다 점이 그림에

@@ -16,7 +16,8 @@
   lot_free_peek, 화살표 노드는 흰 선만 봄 line_polarity bright), park (true = 엿보기로 찾은 줄을 탐색해
   주차, lot_free_park: 쪽마다 직각 탐색 perp_search_left / _right + 직각 주차 + 평행 탐색·주차, 칸 크기 =
   지도 표준 칸 = 지도 모드 노드와 같은 값, 직각 진입 = park_type), center (차로 가운데를
-  달리며 라이다로 줄 고르기, 줄 순서 검사도 이 값). 화살표 노드는 탐색 노드와 같은 핑키 압축 영상·카메라 파일
+  달리며 라이다로 줄 고르기, 줄 순서 검사도 이 값), brain (true = 그 줄 고르기를 학습 모델이 함, 모델 노드
+  look_pick_node 는 제어 PC 에서 따로 띄움, center 없이 켜면 오류). 화살표 노드는 탐색 노드와 같은 핑키 압축 영상·카메라 파일
 - lot_drive 의 lead_min (평행 칸 앞 탐색 시작 최소 앞 거리) = 이 카메라 파일로 화살표·나눔 선을 믿는 거리
   (ArrowEye.far, 탐색 노드의 나눔 선 거리와 같은 계산, 실물 약 0.355 m)
 - 시뮬과 달리 평가 (정답 칸) 와 출발 흔들기가 없음. 출발 = 지도 start 에 손으로 놓은 자리
@@ -53,6 +54,7 @@ SWITCH = {
     'center': 'false',
     'peek': 'false',
     'park': 'false',
+    'brain': 'false',  # true = center 의 줄 고르기를 학습 모델 (look_pick_node, 제어 PC) 이 함
 }
 SIDES = {'left': -1, 'right': 1}  # 엿보기 쪽 -> 탐색 노드 slot_side (+1 = 진행 오른쪽)
 
@@ -69,6 +71,9 @@ def real_nodes(lot, arg, cam_file, yaw_off):
     """
     sw = switches(arg)
     center = sw['center'].lower() == 'true'
+    brain = sw['brain'].lower() == 'true'
+    if brain and not center:  # 모델은 가운데 주행의 줄 고르기만 함 (lot_guard)
+        raise ValueError('brain:=true needs center:=true')
     peek = sw['peek'].lower() == 'true' and sw['arrows'].lower() == 'free'  # 엿보기
     seek = peek and sw['park'].lower() == 'true'  # 엿보기로 찾은 줄에 주차
     rows = split(arg['rows'])
@@ -119,7 +124,9 @@ def real_nodes(lot, arg, cam_file, yaw_off):
         'arrow_fix': sw['arrows'].lower() == 'fix',
         'arrow_free': sw['arrows'].lower() == 'free',
         'center': center,
+        'brain': brain,
         'lead_min': eye.far,
+        'lead_near': eye.lp.near,
         'peek_reach': side_reach(eye.cam, eye.lp, eye.far, tol) if peek else 0.0,
         'free_park': arg['park_type'] if seek else '',
         'park_slots': park_slots(specs) if seek else [0.0],

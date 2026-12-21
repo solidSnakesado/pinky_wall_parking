@@ -18,7 +18,7 @@
       (side 0, 지도 길은 칸 밖).
 - 구독 : scan (LaserScan), tf (라이다 장착 위치), look_pick/action (String, brain 일 때)
 - 파라미터: laser_yaw_offset_deg, near_correction (탐색 노드와 같은 값, launch 가 넘김), guard_gap
-  (0 = 끔), brain, brain_back
+  (0 = 끔), brain, brain_back, brain_step
 실행: 라이브러리 (lot_drive_node)
 """
 
@@ -43,6 +43,8 @@ from tf2_ros import (
 from pinky_wall_parking_maneuver.free_geom import clear  # 곧게 갈 수 있는 거리
 from pinky_wall_parking_maneuver.guard_swept import swept_hit  # 도는 동안 차체 자리
 from pinky_wall_parking_maneuver.lot_base import DRIVES  # 지도 길 상태
+from pinky_wall_parking_maneuver.lot_brain import ASK_STEP  # 판단 한 걸음
+from pinky_wall_parking_maneuver.lot_brain_look import sweep_r  # 제자리 돌기 원
 from pinky_wall_parking_maneuver.lot_look import LaneLook, RowLook  # 칸 보기
 from pinky_wall_parking_maneuver.lot_rows import plan_rows  # 줄 순서 검사
 from pinky_wall_parking_maneuver.obstacles import ObsParams  # 차체 크기, 여유
@@ -67,7 +69,12 @@ GUARD = (
         0.0,
     ),  # 평행 탐색 시작 최소 앞 거리 (lot_center, 실물 launch = 카메라 믿을 거리)
     ('brain', False),  # true = 줄 고르기를 학습 모델이 함 (lot_brain)
+    (
+        'lead_near',
+        0.0,
+    ),  # 곧바로 붙을 때 칸 앞 선까지 최소 (lot_reach, 카메라 바닥 그림 시작)
     ('brain_back', 0.8),  # 모델 그림 뒤쪽 폭 (m, look.yaml grid.window.back): 후진할 칸
+    ('brain_step', ASK_STEP),  # 판단 한 걸음 (m, look.yaml drive.step): 후진 끝 여유
 )
 
 
@@ -89,7 +96,13 @@ class LotGuard:
                 self.look_states, self.look.view.cell, self.g['lead_min']
             )
             if self.g['brain']:  # 모델 선택 받기 (lot_brain)
-                self.drive.use_brain(self.g['brain_back'], self.back_room)
+                self.drive.use_brain(
+                    self.g['brain_back'],
+                    self.back_room,
+                    self.g['lead_near'],
+                    self.spin_room,
+                    self.g['brain_step'],
+                )
                 self.create_subscription(String, 'look_pick/action', self.on_pick, 10)
         self.cmd, self.scan_t = (0.0, 0.0), None  # 지금 명령, 마지막 스캔 찍힌 시각
         self.far = 0.0  # 라이다 최대 거리 (뒤쪽에 점이 없을 때 후진 한도)
@@ -141,6 +154,16 @@ class LotGuard:
             self.drive.points, np.asarray(odom[:2]), back, self.op, -self.op.body_x[0]
         )
         return max(0.0, min(room, self.far) - self.g['guard_gap'])
+
+    def spin_room(self, odom):
+        """Room (m) between the circle the body corners sweep turning in place at odom
+        and the nearest point of the last scan, less guard_gap (lot_brain_look).
+        """
+        if self.drive.points is None:
+            return 0.0
+        d = np.hypot(*(np.asarray(self.drive.points)[:, :2] - odom[:2]).T)
+        near = float(d.min()) if len(d) else self.far
+        return near - sweep_r(self.op) - self.g['guard_gap']
 
     def look_free(self, name):
         """Free slot names of perpendicular row name in the start look (lot_rows)."""

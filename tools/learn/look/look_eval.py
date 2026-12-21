@@ -22,7 +22,7 @@ from look_env import REPO, LookEnv  # 빠른 환경
 from look_oracle import Fixed, oracle, run  # 비교 기준, 정답 판단
 from look_scene import load_cfg  # 설정
 
-HEAD = '| 방법 | 조건 | 회차 | 성공률 % | 시간 s | 헛걸음 / 회 | 못 본 쪽 / 회 | 후진 / 회 | 결과 |'
+HEAD = '| 방법 | 조건 | 회차 | 성공률 % | 시간 s | 헛걸음 / 회 | 못 본 쪽 / 회 | 후진 / 회 | 보기 / 회 | 결과 |'
 
 
 def fixed_act():
@@ -43,9 +43,9 @@ def model_act(path):
     return lambda env: int(model.predict(env.obs(), deterministic=True)[0])
 
 
-def score(env, act, n, seed0, preset):
+def score(env, act, n, seed0, options):
     """Return the table cells of n episodes of act under one condition."""
-    infos = [run(env, act, seed0 + i, {'preset': preset})[0] for i in range(n)]
+    infos = [run(env, act, seed0 + i, options)[0] for i in range(n)]
     res = Counter(i['result'] for i in infos)
     return [
         n,
@@ -54,6 +54,7 @@ def score(env, act, n, seed0, preset):
         f'{np.mean([i["wasted"] for i in infos]):.2f}',
         f'{np.mean([i["blind"] for i in infos]):.2f}',
         f'{np.mean([i["backs"] for i in infos]):.2f}',
+        f'{np.mean([i["looks"] for i in infos]):.2f}',
         ' '.join(f'{k} {v}' for k, v in sorted(res.items())),
     ]
 
@@ -63,13 +64,14 @@ def main(*models):
     lc, env = cfg['learn'], LookEnv(cfg)
     acts = {'fixed': fixed_act(), 'oracle': oracle}
     acts.update({os.path.basename(m)[:-4]: model_act(m) for m in models})
-    lines = [HEAD, '|' + ' --- |' * 9]
+    lines = [HEAD, '|' + ' --- |' * 10]
+    conds = {'random': {}, **{k: {'preset': k} for k in cfg['presets']}}
+    for k, (preset, t) in lc['eval_turns'].items():  # 돌아 들어오며 시작 (look_turn)
+        conds[k] = {'preset': preset, 'turn': t}
     for name, act in acts.items():
-        for cond in [None, *cfg['presets']]:
-            cells = score(env, act, lc['eval_episodes'], lc['seed_eval'], cond)
-            lines.append(
-                '| ' + ' | '.join(map(str, [name, cond or 'random', *cells])) + ' |'
-            )
+        for cond, opt in conds.items():
+            cells = score(env, act, lc['eval_episodes'], lc['seed_eval'], opt)
+            lines.append('| ' + ' | '.join(map(str, [name, cond, *cells])) + ' |')
             print(lines[-1], flush=True)
     out = os.path.join(REPO, cfg['out'], 'eval.md')
     os.makedirs(os.path.dirname(out), exist_ok=True)

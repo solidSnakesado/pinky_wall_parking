@@ -14,7 +14,7 @@ r"""tools/learn/look/look_bag.py - 녹화한 가운데 주행에서 학습한 �
       --lot 지도 파일 (기본 v28), --preset v28_upper (차로 길이),
       --camera 파일 (기본 '' = 시뮬 카메라), --scan /scan, --every 4 (그림은 이 자리마다 한 장)
       --drop lidar before = 원인 가르기: lidar = 라이다 장을 비움, before = 차로 시작 전에 본 것을 버림
-      (학습 때처럼 차로 시작에서 처음 봄). 표 끝의 '선택 줄' = 자리 순서대로 선택 첫 글자 (직 왼 오 후)
+      (학습 때처럼 차로 시작에서 처음 봄). 표 끝의 '선택 줄' = 자리 순서대로 선택 첫 글자 (직 왼 오 후 좌 우)
 """
 
 # --- 표준 라이브러리 ---------------------------------------------------------------
@@ -42,7 +42,7 @@ from bag_msgs import (  # noqa: E402
 )
 from bag_read import read_mcap  # noqa: E402
 
-NAMES = ('직진', '왼쪽', '오른쪽', '후진')  # look_env 행동 0~3
+NAMES = ('직진', '왼쪽', '오른쪽', '후진', '좌보기', '우보기')  # look_env 행동
 IMAGE, TRUTH, TF = '/camera/image_raw', '/ground_truth', '/tf_static'
 
 
@@ -131,7 +131,7 @@ def report(name, rows, out_dir, every, lateral):
     """Print the choice table of one drive and save the pictures the model saw
     ('*' = sideways offset outside the trained range lateral).
     """
-    lines = ['| 간 거리 m | 옆 m | 방향 도 | 선택 | 확률 직진 / 왼쪽 / 오른쪽 / 후진 |']
+    lines = ['| 간 거리 m | 옆 m | 방향 도 | 선택 | 확률 ' + ' / '.join(NAMES) + ' |']
     lines.append('|' + ' --- |' * 5)
     for (x, y, a), act, probs, _ in rows:
         p = ' / '.join(f'{v:.2f}' for v in probs)

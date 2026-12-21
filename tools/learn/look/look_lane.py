@@ -5,8 +5,7 @@
       아는 지도 자세를 쓴다 (실물도 이렇게 알게 됨):
       - anchor: 입구 화살표로 자세를 고친 기록 (lot_drive/debug 의 arrow_fix) 보다 뒤 틱의 첫 기록 지도 자세와 그때의
         ground_truth 자세. 그 앞뒤 자세는 ground_truth 로 움직인 만큼 옮겨서 얻는다
-      - lane_frame: 차로 = 지도의 입구 화살표 선 (꼬리가 원점, 화살표 방향이 +x). 아래 차로 (TO_EXIT) 는 마지막
-        U 턴 화살표 선 (v28: arrow_uturn_out_b, 학습 preset v28_lower 와 같은 원점)
+      - lane_frame: 차로 = 지도의 입구 화살표 선 (look_map 으로 옮김; 학습 preset v28_* 도 같은 지도·원점)
 실행: 라이브러리 (look_bag.py, look_pick_node.py)
 """
 
@@ -16,29 +15,14 @@ import os  # 경로
 import sys  # 패키지 경로
 
 # --- 외부 라이브러리 ---------------------------------------------------------------
-import numpy as np  # 각도
-import yaml  # 지도
 from look_scene import REPO  # 저장소 폴더
 
 sys.path.insert(0, os.path.join(REPO, 'tools/real'))  # 녹화 읽개
 from bag_decode import odom_at  # noqa: E402  시각의 자세
 from bag_msgs import dec_string  # noqa: E402  기록 풀기
+from look_map import lane_frame  # noqa: E402, F401  차로 좌표 (look_map 에서 옮겨 씀)
 
 DEBUG = '/lot_drive/debug'
-
-
-def lane_frame(lot_file, lane='ENTER'):
-    """Return the map pose of the lane frame: the tail of the arrow line the lane
-    starts from (ENTER = the entry arrow, TO_EXIT = the last U-turn arrow), heading
-    along the arrow.
-    """
-    with open(lot_file) as f:
-        lot = yaml.safe_load(f)
-    with open(os.path.join(os.path.dirname(lot_file), lot['scene'])) as f:
-        lines = {ln['name']: ln for ln in yaml.safe_load(f)['lines']}
-    name = lot['entry'] if lane == 'ENTER' else lot['uturn'][-1]
-    (ax, ay), (bx, by) = (lines[name][k] for k in ('p0', 'p1'))
-    return ax, ay, float(np.arctan2(by - ay, bx - ax))
 
 
 def anchor(msgs, truth):

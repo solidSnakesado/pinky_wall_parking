@@ -22,6 +22,8 @@ lane:
   length: [1.2, 2.6]                 # 차로 길이 (v28 위 차로 약 1.45)
   back: [0.0, 0.5]                   # 차로 시작보다 이만큼 뒤에서 출발 (입구 밖에서 들어옴; 시뮬 가운데 주행 0.4)
   lateral: [-0.03, 0.03]             # 로봇이 차로 가운데에서 옆으로 벗어난 거리 (출발 놓임)
+  turn: {p: 0.3, lateral: [0.4, 0.8]}   # 회차 이 비율은 차로 옆 lateral 에서 차로 쪽을 보고 서서 시작 (U 턴 마지막
+                                     # 구간, look_turn; v28 아래 차로 0.51, 범위는 추정)
   arrows: [0, 2]                     # 차로 가운데 바닥 화살표 수 (주차 선 아님)
   arrow: {shaft: 0.12, head: 0.03, deg: 40.0}   # 화살표 몸통·머리 (scene_lot_v28 과 같은 모양)
 row:                                 # 쪽마다 따로 뽑음 (외우기 방지)
@@ -33,6 +35,12 @@ row:                                 # 쪽마다 따로 뽑음 (외우기 방지
   line_gray: [170, 255]
   perp: {pitch: [0.13, 0.17], depth: [0.16, 0.20], slots: [2, 8], back_p: 0.7, front_p: 0.3}  # 뒤 선·입구 선 비율
   par: {pitch: [0.22, 0.26], depth: [0.12, 0.15], slots: [2, 4]}
+  gap: {width: 0.06, max: 1}         # 기둥 틈 (칸 아님, 줄 안 기둥 자리; v28 지도 N4·M5·P5 앞 0.06), 줄마다 최대 수
+  to_end: {p: 0.4, start: [0.0, 0.4], over: [0.0, 0.05]}  # 이 비율 차로는 양쪽 줄이 차로 시작 근처 ~ 끝까지 이어지고
+                                     # 줄마다 끝이 차로 끝을 over 이상 넘음 (v28 P7·M7 끝 1.47 > 차로 1.45) = 줄을 다 찾으면
+                                     # 바로 차로 끝 (EXIT), 물러날 판단 없음. 12-21 s14 아래 차로: 쪽을 틀리면 EXIT 인데 무작위
+                                     # 차로는 줄 끝 뒤에 판단 자리가 남아 1 m 쯤 물러나 반대쪽에 주차 = 틀려도 81~91 % 성공
+                                     # = 쪽 고르기를 못 배움. p·start·over 는 추정
   full_p: 0.25                       # 줄이 다 찬 비율
   empty_p: 0.15                      # 줄이 다 빈 비율 (나머지: 칸마다 찬 비율을 고르게 뽑음)
 object:                              # 찬 칸의 물체 (라이다에 보이는 높이, 무늬·밝기는 seg.yaml objects)
@@ -50,7 +58,7 @@ around:                              # 주차 칸이 아닌 세워진 것 (look_
   thick: 0.04                        # 벽 두께, 기둥 한 변 (v28 기둥 40 mm)
   height: 0.15                       # 벽·기둥 높이 (v28 벽)
   back_row_p: 0.3                    # 직각 줄 뒤에 맞붙은 줄 (v28 N 뒤 M) 이 있는 비율
-  pillars: 2                         # 줄마다 기둥 수 최대 (나눔 선 자리)
+  pillars: 2                         # 줄마다 기둥 수 최대 (기둥 틈 가운데·줄 끝 밖 틈 반 = 칸 안은 아님, v28 과 같음)
   end_p: 0.5                         # 차로 끝 벽이 있는 비율
   end_gap: [0.05, 0.5]               # 차로 끝·줄 끝 중 먼 쪽에서 끝 벽까지
   clutter: 2                         # 그 밖의 상자 수 최대 (입구 칸막이 같은 것)
@@ -61,16 +69,17 @@ drive:
   max_steps: 150                     # 회차 한도 (넘으면 실패)
 approach:                            # 다가가기 = 지금 있는 기능 (완만한 S 자 -> 가까이서 확정 -> 탐색 -> 주차) 의 결과 흉내
   offset: 0.07                       # 탐색 선 = 입구에서 차로 쪽으로 이만큼 (몸 반폭 + 여유 + 선 반폭)
-  lead: [0.12, 0.22]                 # 붙은 자리에서 칸 시작 선까지 이만큼 앞이어야 그 칸을 잡음 (실물 12-17: 0.19 잡힘, 발밑 놓침, 추정)
   miss_p: 0.05                       # 줄이 있는데 가까이서 확정 못 하는 비율 (추정)
   poses: 6                           # 다가가는 길에서 바닥을 보는 자세 수
   park_t: {perp: 25.0, par: 35.0}    # 칸 확정 뒤 주차 시간 (par_env park.time_fwd, 직각은 추정)
 reward: {success: 1.0, fail: -1.0, time_per_s: -0.003, bad_action: -0.02}
 oracle:
   seen_cells: 15                     # 그 줄의 선 칸을 이만큼 본 뒤에만 "보인 줄" (정답 판단이 본 것에만 기대게)
-presets:                             # 평가용 고정 배치 (학습엔 안 씀). 줄: [종류, 시작, 칸 길이, 칸 수, 입구, 깊이]
-  v28_upper: {length: 1.45, left: [perp, 0.0, 0.15, 7, 0.175, 0.18], right: [par, 0.62, 0.24, 3, 0.185, 0.13]}
-  v28_lower: {length: 1.45, left: [perp, 0.35, 0.15, 7, 0.23, 0.18], right: [perp, 0.35, 0.15, 7, 0.15, 0.18]}
+lot_map: src/pinky_wall_parking_sim/config/lot_v28_map.yaml   # presets map 의 지도 (주행과 같은 파일)
+presets:                             # 평가·시뮬 정답용 고정 차로 (학습엔 안 씀). map = 그 지도 차로 양쪽 줄 (look_map,
+                                     # 12-20: 손 복사 값이 1 cm·기둥 틈 어긋남), 또는 left/right: [종류, 시작, 칸 길이, 칸 수, 입구, 깊이]
+  v28_upper: {length: 1.45, map: ENTER}
+  v28_lower: {length: 1.45, map: TO_EXIT}
 learn:
   steps: 2000000                     # 강화학습 스텝 (WSL 초당 약 650 = 약 50 분)
   save_every: 50000
@@ -78,6 +87,8 @@ learn:
   seed_stride: 100000
   seed_eval: 1000000                 # 평가 회차 seed 시작 (학습과 안 겹침 = 처음 보는 배치)
   eval_episodes: 300
+  eval_turns: {v28_lower_turn: [v28_lower, 0.51]}   # 평가 조건: 이 preset 차로 옆 이 거리에서 돌아 들어오며 시작
+                                     # (U 턴 마지막 구간 묻는 자리, 12-19 셈 0.51)
   ppo: {n_steps: 512, batch_size: 256, n_epochs: 4, learning_rate: 0.0001, gamma: 0.995, ent_coef: 0.01, target_kl: 0.03}
                                      # 12-17 첫 학습 (n_steps 256, n_epochs 10, lr 0.0003): approx_kl 0.07 = 갱신이 너무 큼 -> 줄임
   bc: {episodes: 800, epochs: 15, batch: 128, lr: 0.0005, value_coef: 0.5}   # 정답 판단이 달린 회차 따라 하기
